@@ -2933,6 +2933,7 @@ name = "kit_ray"
 version = "0.0.7"
 dependencies = [
  "anyhow",
+ "bytemuck",
  "kit_graphics",
 ]
 

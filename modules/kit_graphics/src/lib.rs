@@ -40,6 +40,8 @@ pub struct Capabilities {
     /// `VK_KHR_acceleration_structure` and `VK_KHR_ray_tracing_pipeline`,
     /// including the required device features, are available and enabled.
     pub ray_tracing: bool,
+    /// Required alignment for acceleration-structure scratch addresses.
+    pub ray_tracing_scratch_alignment: u64,
 }
 
 /// The Vulkan context shared by everything that renders.
@@ -260,6 +262,14 @@ impl Gfx {
             && rt_features.ray_tracing_pipeline == vk::TRUE
             && as_features.acceleration_structure == vk::TRUE
             && bda_features.buffer_device_address == vk::TRUE;
+        let ray_tracing_scratch_alignment = if ray_tracing {
+            let mut rt_properties = vk::PhysicalDeviceAccelerationStructurePropertiesKHR::default();
+            let mut properties2 = vk::PhysicalDeviceProperties2::default().push_next(&mut rt_properties);
+            unsafe { instance.get_physical_device_properties2(physical, &mut properties2) };
+            u64::from(rt_properties.min_acceleration_structure_scratch_offset_alignment).max(1)
+        } else {
+            1
+        };
         if ray_tracing {
             device_ext.extend_from_slice(&[
                 khr::acceleration_structure::NAME.as_ptr(),
@@ -300,7 +310,7 @@ impl Gfx {
             device: device.clone(),
             physical_device: physical,
             debug_settings: Default::default(),
-            buffer_device_address: false,
+            buffer_device_address: ray_tracing,
             allocation_sizes: Default::default(),
         })
         .context("creating GPU allocator")?;
@@ -336,6 +346,7 @@ impl Gfx {
                 wireframe: supported.fill_mode_non_solid == vk::TRUE,
                 msaa,
                 ray_tracing,
+                ray_tracing_scratch_alignment,
             },
             device_name,
             api_version: props.api_version,

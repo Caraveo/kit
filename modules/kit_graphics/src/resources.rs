@@ -48,6 +48,11 @@ impl Buffer {
     /// Write into a host-visible buffer.
     pub fn write<T: bytemuck::Pod>(&mut self, offset: usize, data: &[T]) {
         let bytes: &[u8] = bytemuck::cast_slice(data);
+        self.write_bytes(offset, bytes);
+    }
+
+    /// Write raw bytes into a host-visible buffer.
+    pub fn write_bytes(&mut self, offset: usize, bytes: &[u8]) {
         let slice = self.allocation.as_mut().and_then(|a| a.mapped_slice_mut()).expect("buffer is not host visible");
         slice[offset..offset + bytes.len()].copy_from_slice(bytes);
     }
@@ -55,6 +60,15 @@ impl Buffer {
     /// Contents of a host-visible buffer.
     pub fn mapped(&self) -> Option<&[u8]> {
         self.allocation.as_ref().and_then(|a| a.mapped_slice())
+    }
+
+    /// Device address for buffers created with `SHADER_DEVICE_ADDRESS` usage.
+    pub fn device_address(&self, gfx: &Gfx) -> vk::DeviceAddress {
+        unsafe {
+            gfx.device.get_buffer_device_address(
+                &vk::BufferDeviceAddressInfo::default().buffer(self.buffer),
+            )
+        }
     }
 
     /// Create a device-local buffer filled with `data` (uploaded through a staging buffer).
