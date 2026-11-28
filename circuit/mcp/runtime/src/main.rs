@@ -303,6 +303,56 @@ fn tools() -> Vec<Value> {
             "Remove an installed Circuit.",
             json!({"type":"object","required":["circuit"],"properties":{"project_root":{"type":"string"},"circuit":{"type":"string"}}}),
         ),
+        tool(
+            "scene.duplicate",
+            "Duplicate a scene file.",
+            json!({"type":"object","required":["scene","destination"],"properties":{"project_root":{"type":"string"},"scene":{"type":"string"},"destination":{"type":"string"},"overwrite":{"type":"boolean"}}}),
+        ),
+        tool(
+            "scene.rename",
+            "Rename a scene file.",
+            json!({"type":"object","required":["scene","destination"],"properties":{"project_root":{"type":"string"},"scene":{"type":"string"},"destination":{"type":"string"}}}),
+        ),
+        tool(
+            "scene.delete",
+            "Delete a scene file.",
+            json!({"type":"object","required":["scene"],"properties":{"project_root":{"type":"string"},"scene":{"type":"string"}}}),
+        ),
+        tool(
+            "entity.inspect",
+            "Inspect an entity by stable id.",
+            json!({"type":"object","required":["scene","entity_id"],"properties":{"project_root":{"type":"string"},"scene":{"type":"string"},"entity_id":{"type":"integer"}}}),
+        ),
+        tool(
+            "entity.find",
+            "Find entities by name or tag.",
+            json!({"type":"object","required":["scene"],"properties":{"project_root":{"type":"string"},"scene":{"type":"string"},"name":{"type":"string"},"tag":{"type":"string"}}}),
+        ),
+        tool(
+            "entity.set_parent",
+            "Set an entity parent.",
+            json!({"type":"object","required":["scene","entity_id"],"properties":{"project_root":{"type":"string"},"scene":{"type":"string"},"entity_id":{"type":"integer"},"parent":{"type":"integer"}}}),
+        ),
+        tool(
+            "entity.duplicate",
+            "Duplicate an entity subtree.",
+            json!({"type":"object","required":["scene","entity_id"],"properties":{"project_root":{"type":"string"},"scene":{"type":"string"},"entity_id":{"type":"integer"},"name":{"type":"string"}}}),
+        ),
+        tool(
+            "script.attach",
+            "Attach a script path to an entity.",
+            json!({"type":"object","required":["scene","entity_id","script"],"properties":{"project_root":{"type":"string"},"scene":{"type":"string"},"entity_id":{"type":"integer"},"script":{"type":"string"}}}),
+        ),
+        tool(
+            "script.detach",
+            "Detach a script from an entity.",
+            json!({"type":"object","required":["scene","entity_id"],"properties":{"project_root":{"type":"string"},"scene":{"type":"string"},"entity_id":{"type":"integer"}}}),
+        ),
+        tool(
+            "script.get_api",
+            "Return the actual x language, lifecycle, module, and event API exposed by KIT.",
+            json!({"type":"object","properties":{"project_root":{"type":"string"}}}),
+        ),
     ]
 }
 
@@ -313,6 +363,7 @@ fn tool(name: &str, description: &str, input_schema: Value) -> Value {
 fn resources() -> Vec<Value> {
     vec![
         json!({"uri":"kit://engine/capabilities","name":"KIT engine capabilities","mimeType":"application/json"}),
+        json!({"uri":"kit://engine/scripting","name":"KIT x scripting and Diagram API","mimeType":"application/json"}),
         json!({"uri":"kit://project/current","name":"Current Kit project","mimeType":"application/json"}),
     ]
 }
@@ -360,6 +411,16 @@ fn tool_call(params: &Value) -> Result<Value> {
         "scene.get_statistics" => scene_statistics(arguments),
         "circuit.inspect" => circuit_inspect(arguments),
         "circuit.remove" => circuit_remove(arguments),
+        "scene.duplicate" => scene_duplicate(arguments),
+        "scene.rename" => scene_rename(arguments),
+        "scene.delete" => scene_delete(arguments),
+        "entity.inspect" => entity_inspect(arguments),
+        "entity.find" => entity_find(arguments),
+        "entity.set_parent" => entity_set_parent(arguments),
+        "entity.duplicate" => entity_duplicate(arguments),
+        "script.attach" => script_attach(arguments),
+        "script.detach" => script_detach(arguments),
+        "script.get_api" => script_api(arguments),
         _ => bail!("unknown tool `{name}`"),
     }?;
     Ok(
@@ -812,6 +873,164 @@ fn circuit_remove(arguments: &Value) -> Result<Value> {
     Ok(json!({"circuit":id,"removed":true}))
 }
 
+fn scene_duplicate(arguments: &Value) -> Result<Value> {
+    let root = project_root(arguments)?;
+    let source = arguments.get("scene").and_then(Value::as_str).context("scene is required")?;
+    let destination = arguments.get("destination").and_then(Value::as_str).context("destination is required")?;
+    let value = read_scene(&root, source)?;
+    write_scene(&root, destination, &value, arguments.get("overwrite").and_then(Value::as_bool).unwrap_or(false))?;
+    Ok(json!({"scene":source,"destination":destination,"duplicated":true}))
+}
+
+fn scene_rename(arguments: &Value) -> Result<Value> {
+    let root = project_root(arguments)?;
+    let source = arguments.get("scene").and_then(Value::as_str).context("scene is required")?;
+    let destination = arguments.get("destination").and_then(Value::as_str).context("destination is required")?;
+    let source_path = safe_scene_path(&root, source)?;
+    let destination_path = safe_scene_path(&root, destination)?;
+    if destination_path.exists() {
+        bail!("destination already exists: {destination}");
+    }
+    std::fs::rename(source_path, destination_path)?;
+    Ok(json!({"scene":source,"destination":destination,"renamed":true}))
+}
+
+fn scene_delete(arguments: &Value) -> Result<Value> {
+    let root = project_root(arguments)?;
+    let scene = arguments.get("scene").and_then(Value::as_str).context("scene is required")?;
+    std::fs::remove_file(safe_scene_path(&root, scene)?)?;
+    Ok(json!({"scene":scene,"deleted":true}))
+}
+
+fn entity_inspect(arguments: &Value) -> Result<Value> {
+    let root = project_root(arguments)?;
+    let scene_path = arguments.get("scene").and_then(Value::as_str).context("scene is required")?;
+    let id = required_id(arguments)?;
+    let scene = read_scene(&root, scene_path)?;
+    let entity =
+        scene.entities.iter().find(|entity| entity.id == id).with_context(|| format!("entity {id} not found"))?;
+    Ok(serde_json::to_value(entity)?)
+}
+
+fn entity_find(arguments: &Value) -> Result<Value> {
+    let root = project_root(arguments)?;
+    let scene_path = arguments.get("scene").and_then(Value::as_str).context("scene is required")?;
+    let name = arguments.get("name").and_then(Value::as_str);
+    let tag = arguments.get("tag").and_then(Value::as_str);
+    if name.is_none() && tag.is_none() {
+        bail!("name or tag is required");
+    }
+    let scene = read_scene(&root, scene_path)?;
+    let matches = scene
+        .entities
+        .iter()
+        .filter(|entity| {
+            name.is_none_or(|value| entity.name == value)
+                && tag.is_none_or(|value| entity.tags.iter().any(|tag| tag == value))
+        })
+        .map(|entity| json!({"id":entity.id,"name":entity.name,"parent":entity.parent}))
+        .collect::<Vec<_>>();
+    Ok(json!({"scene":scene_path,"matches":matches}))
+}
+
+fn entity_set_parent(arguments: &Value) -> Result<Value> {
+    let root = project_root(arguments)?;
+    let scene_path = arguments.get("scene").and_then(Value::as_str).context("scene is required")?;
+    let id = required_id(arguments)?;
+    let parent = arguments.get("parent").and_then(Value::as_u64).map(|id| id as u32);
+    let mut scene = read_scene(&root, scene_path)?;
+    if parent == Some(id) || parent.is_some_and(|parent| !scene.entities.iter().any(|entity| entity.id == parent)) {
+        bail!("invalid parent");
+    }
+    if let Some(parent) = parent {
+        let mut current = Some(parent);
+        while let Some(candidate) = current {
+            if candidate == id {
+                bail!("parent would create a cycle");
+            }
+            current = scene.entities.iter().find(|entity| entity.id == candidate).and_then(|entity| entity.parent);
+        }
+    }
+    find_entity_mut(&mut scene, id)?.parent = parent;
+    write_scene(&root, scene_path, &scene, true)?;
+    Ok(json!({"scene":scene_path,"entity_id":id,"parent":parent}))
+}
+
+fn entity_duplicate(arguments: &Value) -> Result<Value> {
+    let root = project_root(arguments)?;
+    let scene_path = arguments.get("scene").and_then(Value::as_str).context("scene is required")?;
+    let id = required_id(arguments)?;
+    let mut scene = read_scene(&root, scene_path)?;
+    let selected =
+        scene.entities.iter().position(|entity| entity.id == id).with_context(|| format!("entity {id} not found"))?;
+    let mut source_ids = Vec::new();
+    let mut pending = vec![id];
+    while let Some(parent) = pending.pop() {
+        source_ids.push(parent);
+        pending.extend(scene.entities.iter().filter(|entity| entity.parent == Some(parent)).map(|entity| entity.id));
+    }
+    let next = scene.entities.iter().map(|entity| entity.id).max().unwrap_or(0).saturating_add(1);
+    let mut map = std::collections::HashMap::new();
+    for (offset, source_id) in source_ids.iter().enumerate() {
+        map.insert(*source_id, next.saturating_add(offset as u32));
+    }
+    let mut clones = Vec::new();
+    for source_id in &source_ids {
+        let mut clone =
+            scene.entities.iter().find(|entity| entity.id == *source_id).cloned().context("entity disappeared")?;
+        clone.id = map[source_id];
+        clone.parent =
+            clone.parent.and_then(|parent| map.get(&parent).copied()).or_else(|| scene.entities[selected].parent);
+        if *source_id == id {
+            if let Some(name) = arguments.get("name").and_then(Value::as_str) {
+                clone.name = name.to_owned();
+            }
+        }
+        clones.push(clone);
+    }
+    let new_id = clones[0].id;
+    scene.entities.extend(clones);
+    write_scene(&root, scene_path, &scene, true)?;
+    Ok(json!({"scene":scene_path,"entity_id":id,"new_entity_id":new_id,"duplicated":true}))
+}
+
+fn script_attach(arguments: &Value) -> Result<Value> {
+    let root = project_root(arguments)?;
+    let scene_path = arguments.get("scene").and_then(Value::as_str).context("scene is required")?;
+    let script = arguments.get("script").and_then(Value::as_str).context("script is required")?;
+    let script_path = safe_project_path(&root, script)?;
+    if !script_path.is_file() {
+        bail!("script does not exist: {script}");
+    }
+    let mut scene = read_scene(&root, scene_path)?;
+    find_entity_mut(&mut scene, required_id(arguments)?)?.script = Some(kit_gamesys::Script::new(script));
+    write_scene(&root, scene_path, &scene, true)?;
+    Ok(json!({"scene":scene_path,"script":script,"attached":true}))
+}
+
+fn script_detach(arguments: &Value) -> Result<Value> {
+    let root = project_root(arguments)?;
+    let scene_path = arguments.get("scene").and_then(Value::as_str).context("scene is required")?;
+    let mut scene = read_scene(&root, scene_path)?;
+    find_entity_mut(&mut scene, required_id(arguments)?)?.script = None;
+    write_scene(&root, scene_path, &scene, true)?;
+    Ok(json!({"scene":scene_path,"detached":true}))
+}
+
+fn script_api(_arguments: &Value) -> Result<Value> {
+    Ok(json!({
+        "language":"x",
+        "syntax":{"imports":"TAKE Transform, Input","class":"CREATE Player[ ... ]","method":"VOID CREATE Update(FLOAT dt)[ ... ]","condition":"IF(condition)[ ... ]","wait":"WAIT(seconds)","comments":"// comment"},
+        "lifecycle":["Init()","Update(FLOAT dt)","Final()","OnCollision(other)","OnCollisionEnd(other)","OnTrigger(other)","OnTriggerEnd(other)"],
+        "declarations":{"private_by_default":true,"PUBLIC":"visible read-only field","EDIT":"visible and editable field"},
+        "modules":["Transform","Input","Time","Entity","Scene","Sprite","Model","Log","Physics","Collider","Path","Terrain","Audio","Diagram","Light","Camera","Save","Debug","Interface","Cinematic"],
+        "features":["Transform","Entity","Model","Sprite","Physics","Collider","Audio","Path","Light","Camera","Terrain","Diagram","Particles"],
+        "diagram":{"available":true,"script_module":"Diagram","purpose":"Interact with Diagram graphs and custom events; graph schemas are exposed by the installed Diagram catalog."},
+        "example":"TAKE Transform, Input\n\nCREATE Player[\n    EDIT FLOAT Speed: 2.0\n\n    VOID CREATE Update(FLOAT dt)[\n        IF(Input.Down(\"Space\"))[\n            Transform.Move(0.0, Speed * dt, 0.0)\n        ]\n    ]\n]",
+        "source_of_truth":["modules/kit_x/src/lib.rs","modules/kit_script/src/lib.rs","modules/kit_script/src/host.rs","modules/kit_diagram/src/catalog.rs"]
+    }))
+}
+
 fn scene_list(arguments: &Value) -> Result<Value> {
     let root = project_root(arguments)?;
     let mut scenes = Vec::new();
@@ -1032,6 +1251,7 @@ fn resource_read(params: &Value) -> Result<Value> {
             "mcp":{"stdio":true,"mutations":true,"scope":"project"},
             "automation":{"project":true,"scene":true,"entity":true,"component":true}
         }),
+        "kit://engine/scripting" => script_api(&json!({}))?,
         "kit://project/current" => project_inspect(&json!({}))?,
         _ => bail!("unknown resource `{uri}`"),
     };
