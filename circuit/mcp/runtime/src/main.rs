@@ -124,6 +124,56 @@ fn tools() -> Vec<Value> {
             json!({"type":"object","properties":{"project_root":{"type":"string"}}}),
         ),
         tool(
+            "circuit.enable",
+            "Enable an installed Circuit.",
+            json!({"type":"object","required":["circuit"],"properties":{"project_root":{"type":"string"},"circuit":{"type":"string"}}}),
+        ),
+        tool(
+            "circuit.disable",
+            "Disable an installed Circuit without uninstalling it.",
+            json!({"type":"object","required":["circuit"],"properties":{"project_root":{"type":"string"},"circuit":{"type":"string"}}}),
+        ),
+        tool(
+            "component.list_available",
+            "List built-in and installed Circuit components.",
+            json!({"type":"object","properties":{"project_root":{"type":"string"}}}),
+        ),
+        tool(
+            "component.describe",
+            "Describe a component and its fields.",
+            json!({"type":"object","required":["component"],"properties":{"project_root":{"type":"string"},"component":{"type":"string"}}}),
+        ),
+        tool(
+            "asset.list",
+            "List project assets.",
+            json!({"type":"object","properties":{"project_root":{"type":"string"},"query":{"type":"string"}}}),
+        ),
+        tool(
+            "asset.inspect",
+            "Inspect a project asset's metadata and text contents when applicable.",
+            json!({"type":"object","required":["asset"],"properties":{"project_root":{"type":"string"},"asset":{"type":"string"}}}),
+        ),
+        tool(
+            "script.create",
+            "Create a script inside the project.",
+            json!({"type":"object","required":["script","source"],"properties":{"project_root":{"type":"string"},"script":{"type":"string"},"source":{"type":"string"},"overwrite":{"type":"boolean"}}}),
+        ),
+        tool(
+            "script.inspect",
+            "Read a project script.",
+            json!({"type":"object","required":["script"],"properties":{"project_root":{"type":"string"},"script":{"type":"string"}}}),
+        ),
+        tool(
+            "project.validate",
+            "Validate project configuration, scenes, and installed Circuits.",
+            json!({"type":"object","properties":{"project_root":{"type":"string"}}}),
+        ),
+        tool(
+            "scene.validate",
+            "Validate a scene file.",
+            json!({"type":"object","required":["scene"],"properties":{"project_root":{"type":"string"},"scene":{"type":"string"}}}),
+        ),
+        tool(
             "scene.list",
             "List project scene files.",
             json!({"type":"object","properties":{"project_root":{"type":"string"}}}),
@@ -194,6 +244,16 @@ fn tool_call(params: &Value) -> Result<Value> {
         "project.create" => project_create(arguments),
         "project.inspect" => project_inspect(arguments),
         "circuit.list" => circuit_list(arguments),
+        "circuit.enable" => circuit_toggle(arguments, true),
+        "circuit.disable" => circuit_toggle(arguments, false),
+        "component.list_available" => component_list_available(arguments),
+        "component.describe" => component_describe(arguments),
+        "asset.list" => asset_list(arguments),
+        "asset.inspect" => asset_inspect(arguments),
+        "script.create" => script_create(arguments),
+        "script.inspect" => script_inspect(arguments),
+        "project.validate" => project_validate(arguments),
+        "scene.validate" => scene_validate(arguments),
         "scene.list" => scene_list(arguments),
         "scene.inspect" => scene_inspect(arguments),
         "scene.create" => scene_create(arguments),
@@ -276,6 +336,183 @@ fn circuit_list(arguments: &Value) -> Result<Value> {
         })
         .collect::<Vec<_>>();
     Ok(json!({"project_root":root,"circuits":circuits}))
+}
+
+fn circuit_toggle(arguments: &Value, enabled: bool) -> Result<Value> {
+    let root = project_root(arguments)?;
+    let id = arguments.get("circuit").and_then(Value::as_str).context("circuit id is required")?;
+    install::set_enabled(&root, id, enabled)?;
+    Ok(json!({"circuit":id,"enabled":enabled}))
+}
+
+fn component_list_available(arguments: &Value) -> Result<Value> {
+    let root = project_root(arguments)?;
+    let built_in = [
+        "camera",
+        "interface",
+        "model",
+        "sprite",
+        "particle_emitter",
+        "fog_emitter",
+        "light",
+        "script",
+        "collider",
+        "rigid_body",
+        "path",
+        "terrain",
+        "audio",
+        "post_volume",
+        "diagram",
+        "rig",
+        "rig_volume",
+    ];
+    let circuits = install::enabled(&root)?
+        .into_iter()
+        .flat_map(|manifest| {
+            manifest.components.into_iter().map(move |component| {
+                json!({"id":component.id,"name":component.name,"description":component.description,"circuit":manifest.circuit.id,"fields":component.fields})
+            })
+        })
+        .collect::<Vec<_>>();
+    Ok(json!({"built_in":built_in,"circuits":circuits}))
+}
+
+fn component_describe(arguments: &Value) -> Result<Value> {
+    let component = arguments.get("component").and_then(Value::as_str).context("component is required")?;
+    let root = project_root(arguments)?;
+    for manifest in install::enabled(&root)? {
+        if let Some(definition) = manifest.components.iter().find(|definition| definition.id == component) {
+            return Ok(
+                json!({"id":definition.id,"name":definition.name,"description":definition.description,"circuit":manifest.circuit.id,"fields":definition.fields}),
+            );
+        }
+    }
+    if [
+        "camera",
+        "interface",
+        "model",
+        "sprite",
+        "particle_emitter",
+        "fog_emitter",
+        "light",
+        "script",
+        "collider",
+        "rigid_body",
+        "path",
+        "terrain",
+        "audio",
+        "post_volume",
+        "diagram",
+        "rig",
+        "rig_volume",
+    ]
+    .contains(&component)
+    {
+        return Ok(json!({"id":component,"name":component.replace('_', " "),"circuit":"kit","fields":[]}));
+    }
+    bail!("component `{component}` is not available in this project")
+}
+
+fn asset_list(arguments: &Value) -> Result<Value> {
+    let root = project_root(arguments)?;
+    let query = arguments.get("query").and_then(Value::as_str).unwrap_or("").to_ascii_lowercase();
+    let mut assets = Vec::new();
+    collect_assets(&root, &root, &query, &mut assets)?;
+    assets.sort();
+    Ok(json!({"project_root":root,"assets":assets}))
+}
+
+fn collect_assets(root: &Path, dir: &Path, query: &str, assets: &mut Vec<String>) -> Result<()> {
+    for entry in std::fs::read_dir(dir).with_context(|| format!("reading {}", dir.display()))? {
+        let path = entry?.path();
+        if path.file_name().is_some_and(|name| name == "circuits" || name == "target") {
+            continue;
+        }
+        if path.is_dir() {
+            collect_assets(root, &path, query, assets)?;
+        } else {
+            let relative = path.strip_prefix(root)?.to_string_lossy().replace('\\', "/");
+            if query.is_empty() || relative.to_ascii_lowercase().contains(query) {
+                assets.push(relative);
+            }
+        }
+    }
+    Ok(())
+}
+
+fn asset_inspect(arguments: &Value) -> Result<Value> {
+    let root = project_root(arguments)?;
+    let asset = arguments.get("asset").and_then(Value::as_str).context("asset is required")?;
+    let path = safe_project_path(&root, asset)?;
+    let metadata = std::fs::metadata(&path)?;
+    let mut result = json!({"asset":asset,"size":metadata.len(),"directory":metadata.is_dir()});
+    if !metadata.is_dir() && metadata.len() <= 1_000_000 {
+        if let Ok(text) = std::fs::read_to_string(&path) {
+            result["text"] = Value::String(text);
+        }
+    }
+    Ok(result)
+}
+
+fn script_create(arguments: &Value) -> Result<Value> {
+    let root = project_root(arguments)?;
+    let script = arguments.get("script").and_then(Value::as_str).context("script is required")?;
+    let source = arguments.get("source").and_then(Value::as_str).context("source is required")?;
+    let path = safe_project_path(&root, script)?;
+    if path.exists() && !arguments.get("overwrite").and_then(Value::as_bool).unwrap_or(false) {
+        bail!("script already exists: {script}");
+    }
+    if path.extension().is_none_or(|extension| extension != "x") {
+        bail!("scripts must use the .x extension");
+    }
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(path, source)?;
+    Ok(json!({"script":script,"created":true}))
+}
+
+fn script_inspect(arguments: &Value) -> Result<Value> {
+    let root = project_root(arguments)?;
+    let script = arguments.get("script").and_then(Value::as_str).context("script is required")?;
+    let path = safe_project_path(&root, script)?;
+    if path.extension().is_none_or(|extension| extension != "x") {
+        bail!("scripts must use the .x extension");
+    }
+    Ok(json!({"script":script,"source":std::fs::read_to_string(path)?}))
+}
+
+fn project_validate(arguments: &Value) -> Result<Value> {
+    let root = project_root(arguments)?;
+    let config = ProjectConfig::load(&root.join(PROJECT_FILE))?;
+    let mut errors = Vec::new();
+    if let Err(error) = read_scene(&root, &config.project.main_scene) {
+        errors.push(format!("main scene: {error:#}"));
+    }
+    for installed in install::installed(&root)? {
+        if let Some(problem) = installed.problem {
+            errors.push(format!("Circuit {}: {problem}", installed.lock.id));
+        }
+    }
+    Ok(json!({"valid":errors.is_empty(),"errors":errors,"project":config.project}))
+}
+
+fn scene_validate(arguments: &Value) -> Result<Value> {
+    let root = project_root(arguments)?;
+    let scene = arguments.get("scene").and_then(Value::as_str).context("scene is required")?;
+    let file = read_scene(&root, scene)?;
+    let ids = file.entities.iter().map(|entity| entity.id).collect::<std::collections::HashSet<_>>();
+    let errors = file
+        .entities
+        .iter()
+        .filter_map(|entity| {
+            entity
+                .parent
+                .filter(|parent| !ids.contains(parent))
+                .map(|parent| format!("entity {} references missing parent {parent}", entity.id))
+        })
+        .collect::<Vec<_>>();
+    Ok(json!({"scene":scene,"valid":errors.is_empty(),"errors":errors,"entity_count":file.entities.len()}))
 }
 
 fn scene_list(arguments: &Value) -> Result<Value> {
@@ -469,6 +706,21 @@ fn safe_scene_path(root: &Path, scene: &str) -> Result<PathBuf> {
         let parent = parent.canonicalize().unwrap_or_else(|_| parent.to_path_buf());
         if !parent.starts_with(root) {
             bail!("scene path must stay inside the project");
+        }
+    }
+    Ok(path)
+}
+
+fn safe_project_path(root: &Path, relative: &str) -> Result<PathBuf> {
+    let relative = Path::new(relative);
+    if relative.is_absolute() || relative.components().any(|component| component == std::path::Component::ParentDir) {
+        bail!("path must stay inside the project");
+    }
+    let path = root.join(relative);
+    if let Some(parent) = path.parent() {
+        let parent = parent.canonicalize().unwrap_or_else(|_| parent.to_path_buf());
+        if !parent.starts_with(root) {
+            bail!("path must stay inside the project");
         }
     }
     Ok(path)

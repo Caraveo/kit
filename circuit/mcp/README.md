@@ -13,6 +13,7 @@ cargo run -p kit_mcp -- --stdio
 The server supports MCP initialization, tool/resource discovery, project
 creation and inspection, scene creation/listing/inspection, entity creation,
 renaming, deletion and transform updates, plus component add/remove/property
-updates and installed-Circuit inspection. Mutations are validated and written
+updates, Circuit toggling, component discovery, asset/script inspection and
+creation, and project/scene validation. Mutations are validated and written
 through Kit's native `.kscene` serialization.
 
