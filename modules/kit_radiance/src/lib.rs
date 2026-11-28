@@ -341,6 +341,9 @@ impl Pipeline {
             if code.is_empty() || code[0] != 0x0723_0203 {
                 bail!("{name} shader is not SPIR-V")
             }
+            if code.windows(2).any(|words| words[0] == 17 && words[1] == 2) && !gfx.caps.geometry_shader {
+                bail!("{name} shader requires the geometryShader feature")
+            }
         }
         let device = gfx.device.clone();
         let mut shader_modules = Vec::with_capacity(3);
@@ -554,93 +557,94 @@ impl AccelerationStructures {
             return Ok(());
         }
         self.destroy(gfx);
-        let vk_geometries: Vec<_> = geometries
-            .iter()
-            .map(|g| {
-                let triangles = vk::AccelerationStructureGeometryTrianglesDataKHR::default()
-                    .vertex_format(vk::Format::R32G32B32_SFLOAT)
-                    .vertex_data(vk::DeviceOrHostAddressConstKHR { device_address: g.vertex_address })
-                    .vertex_stride(g.vertex_stride)
-                    .max_vertex(g.max_vertex)
-                    .index_type(vk::IndexType::UINT32)
-                    .index_data(vk::DeviceOrHostAddressConstKHR { device_address: g.index_address });
-                vk::AccelerationStructureGeometryKHR::default()
-                    .geometry_type(vk::GeometryTypeKHR::TRIANGLES)
-                    .geometry(vk::AccelerationStructureGeometryDataKHR { triangles })
-                    .flags(vk::GeometryFlagsKHR::OPAQUE)
-            })
-            .collect();
-        let counts: Vec<u32> = geometries.iter().map(|g| g.primitive_count).collect();
-        let mut infos = Vec::with_capacity(vk_geometries.len());
-        let mut sizes = Vec::with_capacity(vk_geometries.len());
-        for (geometry, count) in vk_geometries.iter().zip(&counts) {
+        for (index, geometry) in geometries.iter().enumerate() {
+            if geometry.primitive_count == 0 || geometry.vertex_stride == 0 {
+                bail!("ray BLAS {index} has incomplete geometry")
+            }
+            let triangles = vk::AccelerationStructureGeometryTrianglesDataKHR::default()
+                .vertex_format(vk::Format::R32G32B32_SFLOAT)
+                .vertex_data(vk::DeviceOrHostAddressConstKHR { device_address: geometry.vertex_address })
+                .vertex_stride(geometry.vertex_stride)
+                .max_vertex(geometry.max_vertex)
+                .index_type(vk::IndexType::UINT32)
+                .index_data(vk::DeviceOrHostAddressConstKHR { device_address: geometry.index_address });
+            let vk_geometry = vk::AccelerationStructureGeometryKHR::default()
+                .geometry_type(vk::GeometryTypeKHR::TRIANGLES)
+                .geometry(vk::AccelerationStructureGeometryDataKHR { triangles })
+                .flags(vk::GeometryFlagsKHR::OPAQUE);
             let build = vk::AccelerationStructureBuildGeometryInfoKHR::default()
                 .ty(vk::AccelerationStructureTypeKHR::BOTTOM_LEVEL)
                 .flags(vk::BuildAccelerationStructureFlagsKHR::PREFER_FAST_TRACE)
                 .mode(vk::BuildAccelerationStructureModeKHR::BUILD)
-                .geometries(std::slice::from_ref(geometry));
+                .geometries(std::slice::from_ref(&vk_geometry));
             let mut size = vk::AccelerationStructureBuildSizesInfoKHR::default();
             unsafe {
                 self.loader.get_acceleration_structure_build_sizes(
                     vk::AccelerationStructureBuildTypeKHR::DEVICE,
                     &build,
-                    std::slice::from_ref(count),
+                    std::slice::from_ref(&geometry.primitive_count),
                     &mut size,
                 );
             }
-            infos.push(build);
-            sizes.push(size);
-        }
-        let scratch_size = sizes.iter().map(|s| s.build_scratch_size).max().unwrap_or(4);
-        let scratch_size = aligned_size(scratch_size, gfx.caps.ray_tracing_scratch_alignment);
-        let mut scratch = Buffer::new(
-            gfx,
-            scratch_size,
-            vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS,
-            MemoryLocation::GpuOnly,
-            "ray BLAS scratch",
-        )?;
-        let scratch_address = scratch.device_address(gfx);
-        if scratch_address % gfx.caps.ray_tracing_scratch_alignment != 0 {
-            scratch.destroy(gfx);
-            bail!("ray BLAS scratch allocation is not correctly aligned")
-        }
-        let mut ranges = Vec::with_capacity(infos.len());
-        let mut builds = Vec::with_capacity(infos.len());
-        for (mut info, size) in infos.into_iter().zip(sizes) {
-            let storage = Buffer::new(
+            let scratch_size = aligned_size(size.build_scratch_size, gfx.caps.ray_tracing_scratch_alignment);
+            let mut scratch = Buffer::new(
+                gfx,
+                scratch_size,
+                vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS,
+                MemoryLocation::GpuOnly,
+                "ray BLAS scratch",
+            )?;
+            let scratch_address = scratch.device_address(gfx);
+            if scratch_address % gfx.caps.ray_tracing_scratch_alignment != 0 {
+                scratch.destroy(gfx);
+                bail!("ray BLAS scratch allocation is not correctly aligned")
+            }
+            let mut storage = match Buffer::new(
                 gfx,
                 size.acceleration_structure_size,
                 vk::BufferUsageFlags::ACCELERATION_STRUCTURE_STORAGE_KHR | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS,
                 MemoryLocation::GpuOnly,
                 "ray BLAS storage",
-            )?;
-            let handle = unsafe {
+            ) {
+                Ok(storage) => storage,
+                Err(error) => {
+                    scratch.destroy(gfx);
+                    return Err(error);
+                }
+            };
+            let handle = match unsafe {
                 self.loader.create_acceleration_structure(
                     &vk::AccelerationStructureCreateInfoKHR::default()
                         .buffer(storage.buffer)
                         .size(size.acceleration_structure_size)
                         .ty(vk::AccelerationStructureTypeKHR::BOTTOM_LEVEL),
                     None,
-                )?
+                )
+            } {
+                Ok(handle) => handle,
+                Err(error) => {
+                    scratch.destroy(gfx);
+                    storage.destroy(gfx);
+                    return Err(error.into());
+                }
             };
-            info = info
+            let build = build
                 .dst_acceleration_structure(handle)
                 .scratch_data(vk::DeviceOrHostAddressKHR { device_address: scratch_address });
-            ranges.push([vk::AccelerationStructureBuildRangeInfoKHR::default()
-                .primitive_count(counts[builds.len()])
+            let range = [vk::AccelerationStructureBuildRangeInfoKHR::default()
+                .primitive_count(geometry.primitive_count)
                 .primitive_offset(0)
                 .first_vertex(0)
-                .transform_offset(0)]);
-            builds.push((info, storage, handle));
-        }
-        let build_infos: Vec<_> = builds.iter().map(|(info, _, _)| *info).collect();
-        let range_refs: Vec<&[vk::AccelerationStructureBuildRangeInfoKHR]> =
-            ranges.iter().map(|range| range.as_slice()).collect();
-        gfx.one_shot(|cmd| unsafe {
-            self.loader.cmd_build_acceleration_structures(cmd, &build_infos, &range_refs);
-        })?;
-        for (_, storage, handle) in builds {
+                .transform_offset(0)];
+            let result = gfx.one_shot(|cmd| unsafe {
+                self.loader.cmd_build_acceleration_structures(cmd, std::slice::from_ref(&build), &[&range]);
+            });
+            scratch.destroy(gfx);
+            if let Err(error) = result {
+                unsafe { self.loader.destroy_acceleration_structure(handle, None) };
+                storage.destroy(gfx);
+                return Err(error);
+            }
             let address = unsafe {
                 self.loader.get_acceleration_structure_device_address(
                     &vk::AccelerationStructureDeviceAddressInfoKHR::default().acceleration_structure(handle),
@@ -648,7 +652,6 @@ impl AccelerationStructures {
             };
             self.blases.push(BottomLevel { storage, handle, address });
         }
-        scratch.destroy(gfx);
         Ok(())
     }
 

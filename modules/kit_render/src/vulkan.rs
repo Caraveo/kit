@@ -32,7 +32,13 @@ fn instance_layout() -> VertexLayout {
 }
 
 fn geometry_buffer_usage(gfx: &Gfx, usage: vk::BufferUsageFlags) -> vk::BufferUsageFlags {
-    if gfx.caps.ray_tracing { usage | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS } else { usage }
+    if gfx.caps.ray_tracing {
+        usage
+            | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS
+            | vk::BufferUsageFlags::ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_KHR
+    } else {
+        usage
+    }
 }
 
 /// The image the renderer draws into. It must be in `COLOR_ATTACHMENT_OPTIMAL`

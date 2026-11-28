@@ -40,6 +40,9 @@ pub struct Capabilities {
     /// `VK_KHR_acceleration_structure` and `VK_KHR_ray_tracing_pipeline`,
     /// including the required device features, are available and enabled.
     pub ray_tracing: bool,
+    /// The core `geometryShader` feature is enabled when supported. RT
+    /// pipelines are rejected if their SPIR-V requires it but it is absent.
+    pub geometry_shader: bool,
     /// Required alignment for acceleration-structure scratch addresses.
     pub ray_tracing_scratch_alignment: u64,
     /// RT shader-group handle and SBT alignment properties.
@@ -301,7 +304,8 @@ impl Gfx {
         let supported = unsafe { instance.get_physical_device_features(physical) };
         let features = vk::PhysicalDeviceFeatures::default()
             .fill_mode_non_solid(supported.fill_mode_non_solid == vk::TRUE)
-            .sampler_anisotropy(supported.sampler_anisotropy == vk::TRUE);
+            .sampler_anisotropy(supported.sampler_anisotropy == vk::TRUE)
+            .geometry_shader(supported.geometry_shader == vk::TRUE);
         let mut v13 = vk::PhysicalDeviceVulkan13Features::default().dynamic_rendering(true);
         let mut enabled_rt =
             vk::PhysicalDeviceRayTracingPipelineFeaturesKHR::default().ray_tracing_pipeline(ray_tracing);
@@ -366,6 +370,7 @@ impl Gfx {
                 wireframe: supported.fill_mode_non_solid == vk::TRUE,
                 msaa,
                 ray_tracing,
+                geometry_shader: supported.geometry_shader == vk::TRUE,
                 ray_tracing_scratch_alignment,
                 ray_tracing_shader_group_handle_size,
                 ray_tracing_shader_group_handle_alignment,
