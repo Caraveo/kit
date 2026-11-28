@@ -5,6 +5,7 @@
 //! `VK_KHR_acceleration_structure` and `VK_KHR_ray_tracing_pipeline`.
 
 use anyhow::{Result, bail};
+use bytemuck::{Pod, Zeroable};
 use kit_graphics::{Buffer, Gfx, MemoryLocation, ash, vk};
 use std::mem::size_of;
 
@@ -51,6 +52,46 @@ pub enum Status {
 pub struct Backend {
     capabilities: Capabilities,
     status: Status,
+}
+
+pub struct WaterShaders {
+    pub raygen: Vec<u32>,
+    pub miss: Vec<u32>,
+    pub closest_hit: Vec<u32>,
+}
+
+pub const WATER_REFLECTION_SET: u32 = 0;
+pub const WATER_REFLECTION_TLAS_BINDING: u32 = 0;
+pub const WATER_REFLECTION_PARAMS_BINDING: u32 = 1;
+pub const WATER_REFLECTION_OUTPUT_BINDING: u32 = 2;
+
+/// Uniform contract for the in-repository water raygen shader.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+pub struct WaterReflectionParams {
+    pub camera_pos: [f32; 4],
+    pub water_origin: [f32; 4],
+    pub water_normal: [f32; 4],
+    pub viewport: [f32; 4],
+    pub inv_view_proj: [[f32; 4]; 4],
+}
+
+/// Compile the in-repository water RT shader trio to SPIR-V.
+pub fn compile_water_shaders() -> Result<WaterShaders> {
+    Ok(WaterShaders {
+        raygen: kit_graphics::compile_wgsl_spirv(
+            include_str!("shaders/water_raygen.wgsl"),
+            "kit ray water raygen",
+        )?,
+        miss: kit_graphics::compile_wgsl_spirv(
+            include_str!("shaders/water_miss.wgsl"),
+            "kit ray water miss",
+        )?,
+        closest_hit: kit_graphics::compile_wgsl_spirv(
+            include_str!("shaders/water_closest_hit.wgsl"),
+            "kit ray water closest-hit",
+        )?,
+    })
 }
 
 /// GPU triangle data used to construct one bottom-level acceleration structure.
@@ -123,6 +164,17 @@ pub struct Pipeline {
 }
 
 impl Pipeline {
+    pub fn water(gfx: &Gfx, descriptor_set_layouts: &[vk::DescriptorSetLayout]) -> Result<Self> {
+        let shaders = compile_water_shaders()?;
+        Self::from_spirv(
+            gfx,
+            descriptor_set_layouts,
+            &shaders.raygen,
+            &shaders.miss,
+            &shaders.closest_hit,
+        )
+    }
+
     pub fn from_spirv(
         gfx: &Gfx,
         descriptor_set_layouts: &[vk::DescriptorSetLayout],
@@ -650,5 +702,13 @@ mod tests {
     #[test]
     fn default_water_reflection_is_stable() {
         assert_eq!(WaterReflection::default().roughness, 0.08);
+    }
+
+    #[test]
+    fn water_rt_shaders_compile_to_spirv() {
+        let shaders = compile_water_shaders().expect("water RT shaders should compile");
+        assert_eq!(shaders.raygen[0], 0x0723_0203);
+        assert_eq!(shaders.miss[0], 0x0723_0203);
+        assert_eq!(shaders.closest_hit[0], 0x0723_0203);
     }
 }

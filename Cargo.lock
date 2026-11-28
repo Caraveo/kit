@@ -2929,7 +2929,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "kit_ray"
+name = "kit_radiance"
 version = "0.0.7"
 dependencies = [
  "anyhow",
@@ -2967,7 +2967,7 @@ dependencies = [
  "kit_light",
  "kit_particles",
  "kit_post",
- "kit_ray",
+ "kit_radiance",
  "kit_resource",
  "kit_scene",
  "kit_xui",

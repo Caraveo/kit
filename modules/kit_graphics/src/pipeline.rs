@@ -23,7 +23,13 @@ impl ShaderModule {
 pub fn compile_wgsl_spirv(source: &str, label: &str) -> Result<Vec<u32>> {
     let module =
         naga::front::wgsl::parse_str(source).map_err(|e| anyhow!("shader {label}: {}", e.emit_to_string(source)))?;
-    let info = naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::IMMEDIATES)
+    let capabilities = naga::valid::Capabilities::IMMEDIATES
+        | if source.contains("enable wgpu_ray_tracing_pipeline;") {
+            naga::valid::Capabilities::RAY_TRACING_PIPELINE
+        } else {
+            naga::valid::Capabilities::empty()
+        };
+    let info = naga::valid::Validator::new(naga::valid::ValidationFlags::all(), capabilities)
         .validate(&module)
         .map_err(|e| anyhow!("shader {label}: {}", e.emit_to_string(source)))?;
     let mut options = naga::back::spv::Options::default();

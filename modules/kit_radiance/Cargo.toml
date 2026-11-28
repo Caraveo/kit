@@ -1,5 +1,5 @@
 [package]
-name = "kit_ray"
+name = "kit_radiance"
 description = "Kit module: Vulkan ray-tracing capability and scene interfaces."
 version.workspace = true
 edition.workspace = true

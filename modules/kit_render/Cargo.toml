@@ -8,7 +8,7 @@ rust-version.workspace = true
 [features]
 default = ["vulkan"]
 # The desktop Vulkan renderer. The web player builds without it.
-vulkan = ["dep:kit_graphics"]
+vulkan = ["dep:kit_graphics", "dep:kit_radiance"]
 
 [dependencies]
 kit_ecs.workspace = true
@@ -22,6 +22,7 @@ kit_xui.workspace = true
 kit_particles.workspace = true
 kit_fog.workspace = true
 kit_graphics = { workspace = true, optional = true }
+kit_radiance = { workspace = true, optional = true }
 glam.workspace = true
 bytemuck.workspace = true
 anyhow.workspace = true
