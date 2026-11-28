@@ -1088,6 +1088,11 @@ fn scene_menu_adds_plane_and_pyramid_and_preserves_orbit() {
     let point = h.st.viewport_rect.center_top() + Vec2::new(0.0, 100.0);
     h.right_click(point);
     h.click(ui::marked(&h.ctx, "viewport_add_pyramid").expect("pyramid in scene menu").center());
+    let before = h.ed.world().query::<(kit::gamesys::Model,)>().len();
+    h.frame(vec![Event::PointerMoved(point)]);
+    assert!(ui::marked(&h.ctx, "viewport_placement_ghost").is_some());
+    assert_eq!(h.ed.world().query::<(kit::gamesys::Model,)>().len(), before);
+    h.click(point);
     let pyramid = h.ed.selected.unwrap();
     assert_eq!(h.ed.world().get::<kit::gamesys::Model>(pyramid).unwrap().mesh, kit::gamesys::MeshKind::Pyramid);
     let scene = kit::gamesys::save_scene(h.ed.world());
@@ -1096,6 +1101,13 @@ fn scene_menu_adds_plane_and_pyramid_and_preserves_orbit() {
     h.wait(0.5);
     h.right_click(point);
     h.click(ui::marked(&h.ctx, "viewport_add_plane").expect("plane in scene menu").center());
+    h.key(Key::Escape);
+    h.click(point);
+    assert_eq!(h.ed.world().query::<(kit::gamesys::Model,)>().len(), before + 1);
+    h.wait(0.5);
+    h.right_click(point);
+    h.click(ui::marked(&h.ctx, "viewport_add_plane").expect("plane in scene menu").center());
+    h.click(point);
     let plane = h.ed.selected.unwrap();
     assert_eq!(h.ed.world().get::<kit::gamesys::Model>(plane).unwrap().mesh, kit::gamesys::MeshKind::Plane);
     let yaw = h.ed.camera.yaw;
@@ -1119,28 +1131,30 @@ fn scene_menu_adds_plane_and_pyramid_and_preserves_orbit() {
 }
 
 #[test]
-fn scene_menu_places_and_cancels_stitched_terrain() {
+fn scene_menu_add_terrain_stitches_at_an_edge_and_sculpts_across_it() {
     let mut h = Harness::new("scene_menu_stitched");
     let source = h.ed.spawn(crate::state::Preset::Terrain, None);
     h.ed.app.world.insert(source, kit::gamesys::Terrain::flat(8.0, 9));
     h.ed.camera.frame(kit::math::Vec3::new(4.0, 0.0, 0.0), 12.0);
     h.frame(vec![]);
-    let menu_point = h.st.viewport_rect.center_top() + Vec2::new(0.0, 100.0);
-    h.right_click(menu_point);
-    h.click(ui::marked(&h.ctx, "viewport_add_stitched_terrain").expect("stitched terrain in scene menu").center());
     let rect = h.st.viewport_rect;
     let view = h.ed.camera.view(rect.width() / rect.height());
     let at = crate::canvas::to_screen(view.view_proj(), rect, kit::math::Vec3::new(8.0, 0.0, 0.0)).unwrap();
+    h.right_click(rect.center_top() + Vec2::new(0.0, 100.0));
+    h.click(ui::marked(&h.ctx, "viewport_add_terrain").expect("terrain in scene menu").center());
+    assert_eq!(h.ed.world().query::<(kit::gamesys::Terrain,)>().len(), 1);
     h.frame(vec![Event::PointerMoved(at)]);
+    assert!(ui::marked(&h.ctx, "viewport_placement_ghost").is_some());
     h.click(at);
     let placed = h.ed.selected.unwrap();
     assert_ne!(source, placed);
     assert!(crate::stitched_terrain::same_group(h.ed.world(), source, placed));
+    h.wait(0.5);
     assert_eq!(h.ed.world().query::<(kit::gamesys::Terrain,)>().len(), 2);
     h.ed.selected = Some(source);
     h.ed.settings.sculpt = Some(kit::gamesys::SculptTool::Raise);
     h.ed.settings.brush_radius = 2.0;
-    let seam = crate::canvas::to_screen(view.view_proj(), rect, kit::math::Vec3::new(4.0, 0.0, 0.0)).unwrap();
+    let seam = crate::canvas::to_screen(view.view_proj(), rect, kit::math::Vec3::new(3.5, 0.0, 0.0)).unwrap();
     h.frame(vec![Event::PointerMoved(seam)]);
     h.frame(vec![Event::PointerButton {
         pos: seam,
@@ -1161,12 +1175,23 @@ fn scene_menu_places_and_cancels_stitched_terrain() {
     let b = h.ed.world().get::<kit::gamesys::Terrain>(placed).unwrap();
     assert!(a.sample(8, 4) > 0.0);
     assert_eq!(a.sample(8, 4), b.sample(0, 4));
-    drop((a, b));
-    h.wait(0.5);
-    h.right_click(menu_point);
-    h.click(ui::marked(&h.ctx, "viewport_add_stitched_terrain").unwrap().center());
-    h.key(Key::Escape);
-    h.click(at);
+}
+
+#[test]
+fn scene_menu_add_terrain_creates_standalone_terrain() {
+    let mut h = Harness::new("scene_menu_terrain");
+    let source = h.ed.spawn(crate::state::Preset::Terrain, None);
+    h.ed.app.world.insert(source, kit::gamesys::Terrain::flat(8.0, 9));
+    h.ed.camera.frame(kit::math::Vec3::new(32.0, 0.0, 0.0), 12.0);
+    h.frame(vec![]);
+    h.right_click(h.st.viewport_rect.center());
+    h.click(ui::marked(&h.ctx, "viewport_add_terrain").expect("terrain in scene menu").center());
+    assert_eq!(h.ed.world().query::<(kit::gamesys::Terrain,)>().len(), 1);
+    h.click(h.st.viewport_rect.center());
+    let added = h.ed.selected.unwrap();
+    assert_ne!(source, added);
+    assert!(h.ed.world().has::<kit::gamesys::Terrain>(added));
+    assert!(!crate::stitched_terrain::linked(h.ed.world(), added));
     assert_eq!(h.ed.world().query::<(kit::gamesys::Terrain,)>().len(), 2);
 }
 

@@ -86,106 +86,105 @@ pub enum Action {
 
 pub fn window(ctx: &egui::Context, wizard: &mut Wizard) -> Option<Action> {
     let mut action = None;
-    let modal = egui::Modal::new(Id::new("new_project_wizard"))
-        .backdrop_color(egui::Color32::TRANSPARENT)
-        .show(ctx, |ui| {
-        ui.set_width(ui.ctx().content_rect().width().min(590.0) - 28.0);
-        ui.heading(RichText::new("New Project").strong());
-        ui.label("Choose a template and where Kit should create the project.");
-        ui.add_space(10.0);
-        egui::ScrollArea::vertical().max_height((ctx.content_rect().height() - 230.0).max(100.0)).show(ui, |ui| {
-            ui.group(|ui| {
-                ui.label(RichText::new("Template").strong());
-                ui.horizontal_wrapped(|ui| {
-                    for template in Template::ALL {
-                        if ui
-                            .selectable_label(
-                                wizard.options.template == template,
-                                format!("{} {}", template.icon(), template.name()),
-                            )
-                            .clicked()
-                        {
-                            wizard.options.template = template;
-                            wizard.suggestion = 0;
+    let modal =
+        egui::Modal::new(Id::new("new_project_wizard")).backdrop_color(egui::Color32::TRANSPARENT).show(ctx, |ui| {
+            ui.set_width(ui.ctx().content_rect().width().min(590.0) - 28.0);
+            ui.heading(RichText::new("New Project").strong());
+            ui.label("Choose a template and where Kit should create the project.");
+            ui.add_space(10.0);
+            egui::ScrollArea::vertical().max_height((ctx.content_rect().height() - 230.0).max(100.0)).show(ui, |ui| {
+                ui.group(|ui| {
+                    ui.label(RichText::new("Template").strong());
+                    ui.horizontal_wrapped(|ui| {
+                        for template in Template::ALL {
+                            if ui
+                                .selectable_label(
+                                    wizard.options.template == template,
+                                    format!("{} {}", template.icon(), template.name()),
+                                )
+                                .clicked()
+                            {
+                                wizard.options.template = template;
+                                wizard.suggestion = 0;
+                            }
                         }
-                    }
                     });
-                ui.label(wizard.options.template.blurb());
+                    ui.label(wizard.options.template.blurb());
+                });
+                ui.add_space(8.0);
+                egui::Grid::new("new_project_fields").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
+                    ui.label("Project name");
+                    ui.horizontal(|ui| {
+                        if ui.text_edit_singleline(&mut wizard.options.title).changed() {
+                            wizard.update_suggestion();
+                        }
+                        if ui.button("Suggest name").clicked() {
+                            let names = wizard.options.template.suggestions();
+                            wizard.options.title = names[wizard.suggestion % names.len()].into();
+                            wizard.suggestion = wizard.suggestion.wrapping_add(1);
+                            wizard.update_suggestion();
+                        }
+                    });
+                    ui.end_row();
+                    ui.label("Parent folder");
+                    ui.horizontal(|ui| {
+                        if ui.text_edit_singleline(&mut wizard.location).changed() {
+                            wizard.update_suggestion();
+                        }
+                        if ui.button("Browse…").clicked() {
+                            action = Some(Action::Browse);
+                        }
+                    });
+                    ui.end_row();
+                    ui.label("Project folder name");
+                    ui.horizontal(|ui| {
+                        if ui.text_edit_singleline(&mut wizard.folder).changed() {
+                            wizard.track_title = false;
+                        }
+                        if ui.button("Suggest folder").clicked() {
+                            wizard.track_title = true;
+                            wizard.update_suggestion();
+                        }
+                    });
+                    ui.end_row();
+                    ui.label("Game window");
+                    ui.horizontal(|ui| {
+                        ui.add(egui::DragValue::new(&mut wizard.options.width).range(320..=7680).suffix(" px"));
+                        ui.label("×");
+                        ui.add(egui::DragValue::new(&mut wizard.options.height).range(240..=4320).suffix(" px"));
+                    });
+                    ui.end_row();
+                    ui.label("Physics");
+                    ui.checkbox(&mut wizard.options.physics, "Simulate rigid bodies");
+                    ui.end_row();
+                });
             });
+            let destination = wizard.destination();
+            match &destination {
+                Ok(path) => {
+                    ui.label(format!("Creates {}", path.display()));
+                }
+                Err(error) => {
+                    ui.colored_label(crate::theme::ERROR(), error.to_string());
+                }
+            }
+            if let Some(error) = &wizard.error {
+                ui.colored_label(crate::theme::ERROR(), error);
+            }
             ui.add_space(8.0);
-            egui::Grid::new("new_project_fields").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
-                ui.label("Project name");
-                ui.horizontal(|ui| {
-                    if ui.text_edit_singleline(&mut wizard.options.title).changed() {
-                        wizard.update_suggestion();
-                    }
-                    if ui.button("Suggest name").clicked() {
-                        let names = wizard.options.template.suggestions();
-                        wizard.options.title = names[wizard.suggestion % names.len()].into();
-                        wizard.suggestion = wizard.suggestion.wrapping_add(1);
-                        wizard.update_suggestion();
-                    }
-                });
-                ui.end_row();
-                ui.label("Parent folder");
-                ui.horizontal(|ui| {
-                    if ui.text_edit_singleline(&mut wizard.location).changed() {
-                        wizard.update_suggestion();
-                    }
-                    if ui.button("Browse…").clicked() {
-                        action = Some(Action::Browse);
-                    }
-                });
-                ui.end_row();
-                ui.label("Project folder name");
-                ui.horizontal(|ui| {
-                    if ui.text_edit_singleline(&mut wizard.folder).changed() {
-                        wizard.track_title = false;
-                    }
-                    if ui.button("Suggest folder").clicked() {
-                        wizard.track_title = true;
-                        wizard.update_suggestion();
-                    }
-                });
-                ui.end_row();
-                ui.label("Game window");
-                ui.horizontal(|ui| {
-                    ui.add(egui::DragValue::new(&mut wizard.options.width).range(320..=7680).suffix(" px"));
-                    ui.label("×");
-                    ui.add(egui::DragValue::new(&mut wizard.options.height).range(240..=4320).suffix(" px"));
-                });
-                ui.end_row();
-                ui.label("Physics");
-                ui.checkbox(&mut wizard.options.physics, "Simulate rigid bodies");
-                ui.end_row();
+            ui.horizontal(|ui| {
+                let button = ui.add_enabled(destination.is_ok(), egui::Button::new("Create Project"));
+                crate::ui::mark_rect(ui, "create_project", button.rect);
+                if button.clicked()
+                    && let Ok(path) = destination
+                {
+                    action = Some(Action::Create(path, wizard.options.clone()));
+                }
+                if ui.button("Cancel").clicked() {
+                    action = Some(Action::Close);
+                }
             });
         });
-        let destination = wizard.destination();
-        match &destination {
-            Ok(path) => {
-                ui.label(format!("Creates {}", path.display()));
-            }
-            Err(error) => {
-                ui.colored_label(crate::theme::ERROR(), error.to_string());
-            }
-        }
-        if let Some(error) = &wizard.error {
-            ui.colored_label(crate::theme::ERROR(), error);
-        }
-        ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            let button = ui.add_enabled(destination.is_ok(), egui::Button::new("Create Project"));
-            crate::ui::mark_rect(ui, "create_project", button.rect);
-            if button.clicked()
-                && let Ok(path) = destination
-            {
-                action = Some(Action::Create(path, wizard.options.clone()));
-            }
-            if ui.button("Cancel").clicked() {
-                action = Some(Action::Close);
-            }
-        });
-    });
     if modal.should_close() {
         return Some(Action::Close);
     }

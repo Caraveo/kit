@@ -252,9 +252,7 @@ impl AssetPreview {
                                             ui.vertical(|ui| {
                                                 for line in 1..=line_count {
                                                     ui.label(
-                                                        RichText::new(format!("{line:>4}"))
-                                                            .monospace()
-                                                            .color(MUTED()),
+                                                        RichText::new(format!("{line:>4}")).monospace().color(MUTED()),
                                                     );
                                                 }
                                             });
@@ -377,9 +375,8 @@ fn load(resources: &Resources, asset: &str) -> Result<Content> {
                 let mesh = kit::render::build_mesh(model.mesh);
                 total += mesh.indices.len() / 3;
                 for face in mesh.indices.chunks_exact(3) {
-                    let positions = [face[0], face[1], face[2]].map(|index| {
-                        world.transform_point3(mesh.vertices[index as usize].pos.into())
-                    });
+                    let positions = [face[0], face[1], face[2]]
+                        .map(|index| world.transform_point3(mesh.vertices[index as usize].pos.into()));
                     triangles.push(preview::Triangle { positions, color });
                 }
             } else {

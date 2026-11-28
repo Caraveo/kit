@@ -9,7 +9,9 @@ description: Generate hills, sculpt the ground, and stand physics objects on it.
 
 Click **＋ New → Object → Terrain**. Kit creates a 64 × 64 unit terrain with randomly generated hills. You can also add a **⛰ Terrain** component to any object.
 
-To extend a terrain, right-click the Scene View and choose **Add Stitched Terrain**. Move the ghost beside a free edge and left-click to place it; press Escape to cancel. Shared edges remain connected while sculpting, and stitched tiles keep the same size and resolution. Moving, rotating, or scaling one tile independently breaks its alignment.
+Right-click the Scene View and choose **Add Terrain**. Move the ghost and left-click to place it, or press Escape to cancel. Near a free edge of an existing terrain, Kit automatically attaches a tile with rolling hills that blend into its neighbors. Click elsewhere to add a standalone terrain. Shared edges stay connected while sculpting. Stitched tiles share size and resolution, and independently moving, rotating, or scaling one tile breaks its alignment.
+
+To reshape a placed tile, select it and use **Generate hills** in its Terrain inspector. The generated hills blend into the current heights of neighboring tiles.
 
 Kit colors the terrain automatically:
 - **grass** on flat ground;

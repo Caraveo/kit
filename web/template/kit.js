@@ -9,7 +9,7 @@ const HDR = "rgba16float";
 const PASS = { OPAQUE: 0, BLENDED: 1, SPRITE: 2, TERRAIN: 3 };
 const DRAW_STRIDE = 256; // per-draw uniform slot (WebGPU's minimum dynamic offset alignment)
 const DRAW_BYTES = 128; // Push in shaders.wgsl: mat4 + 4 vec4
-const FRAME_BYTES = 192; // Frame in shaders.wgsl
+const FRAME_BYTES = 640; // Frame in shaders.wgsl
 const SAMPLES = 4;
 
 const params = new URLSearchParams(location.search);

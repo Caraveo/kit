@@ -22,13 +22,7 @@ pub struct PublishPanel {
 fn slug_from_title(title: &str) -> String {
     let slug: String = title
         .chars()
-        .map(|character| {
-            if character.is_ascii_alphanumeric() {
-                character.to_ascii_lowercase()
-            } else {
-                '-'
-            }
-        })
+        .map(|character| if character.is_ascii_alphanumeric() { character.to_ascii_lowercase() } else { '-' })
         .collect();
     let mut result = String::new();
     for part in slug.split('-').filter(|part| !part.is_empty()) {

@@ -1,9 +1,9 @@
 # Grass example
 
-Open `examples/grass` in the local KIT editor and press Play. `GrassField.x`
-instantiates crossed-card clumps; `GrassWind.x` sways each clump from its
+Open `examples/grass` in the local KIT editor and press Play. `GrassField.kx`
+instantiates crossed-card clumps; `GrassWind.kx` sways each clump from its
 base. Edit the field's properties in the inspector, and change the wind
-defaults in `GrassWind.x` or inspect a clump while playing.
+defaults in `GrassWind.kx` or inspect a clump while playing.
 
 The cards use `shaders/grass.spv`, compiled from `shaders/grass.wgsl` with the
 Shaders Circuit. Open the WGSL in its Code tab, then compile and export SPIR-V
