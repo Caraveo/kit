@@ -26,11 +26,20 @@ fn ray_at(view: &View, rect: Rect, pos: Pos2) -> Ray {
 
 /// The world point on the selected terrain under the pointer.
 fn hover(ed: &Editor, rect: Rect, view: &View, pos: Pos2) -> Option<(Entity, Vec3, Mat4)> {
-    let e = ed.selected?;
-    let t = ed.world().get::<Terrain>(e)?;
-    let g = ed.world().get::<GlobalTransform>(e)?.0;
-    let (_, hit) = terrain_hit(ed.world(), e, &t, &ray_at(view, rect, pos))?;
-    Some((e, hit, g))
+    let selected = ed.selected?;
+    let ray = ray_at(view, rect, pos);
+    ed.world()
+        .query::<(Terrain, GlobalTransform)>()
+        .into_iter()
+        .filter(|&e| e == selected || crate::stitched_terrain::same_group(ed.world(), selected, e))
+        .filter_map(|e| {
+            let t = ed.world().get::<Terrain>(e)?;
+            let g = ed.world().get::<GlobalTransform>(e)?.0;
+            let (distance, hit) = terrain_hit(ed.world(), e, &t, &ray)?;
+            Some((distance, e, hit, g))
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, e, hit, g)| (e, hit, g))
 }
 
 /// Apply the brush while the left button is held. Returns true when sculpting.
@@ -53,7 +62,9 @@ pub fn handle_input(
         return false;
     }
     let Some(pos) = ui.input(|i| i.pointer.interact_pos()) else { return false };
-    let Some((e, hit, g)) = hover(ed, rect, view, pos) else { return true };
+    let Some((_, hit, _)) = hover(ed, rect, view, pos) else { return true };
+    let Some(e) = ed.selected else { return true };
+    let Some(g) = ed.world().get::<GlobalTransform>(e).map(|g| g.0) else { return true };
     let local = g.inverse().transform_point3(hit);
     let scale = g.to_scale_rotation_translation().0;
     let ctrl = ui.input(|i| ed.controls.gestures.reverse_sculpt.held(i.modifiers));
@@ -71,8 +82,10 @@ pub fn handle_input(
         SculptTool::Raise | SculptTool::Lower => strength * radius.max(1.0) * 1.5 * dt,
         SculptTool::Smooth | SculptTool::Flatten => strength * 10.0 * dt,
     };
-    t.sculpt(tool, Vec2::new(local.x, local.z), radius, amount, target);
-    ed.app.world.insert(e, t);
+    if !crate::stitched_terrain::sculpt(&mut ed.app.world, e, hit, radius, amount, target, tool) {
+        t.sculpt(tool, Vec2::new(local.x, local.z), radius, amount, target);
+        ed.app.world.insert(e, t);
+    }
     ui.ctx().request_repaint();
     true
 }

@@ -12,7 +12,7 @@ Kit runs on **Linux, Windows and macOS** and is written in Rust (Vulkan on deskt
 
 **[⬇ Download Kit](https://github.com/caraveo/kit/releases/latest)** · [Website](https://kitgameengine.win) · [Docs](documentation/src/content/docs) · [Changelog](CHANGELOG.md) · [Report a problem](https://github.com/caraveo/kit/issues)
 
-Kit v0.0.6 adds Cinematics for camera sequences, live particle emitters, drifting fog, and the Crystal Run demo.
+Kit v0.0.7 adds animated water with shoreline foam, GPU-driven terrain grass, and terrain tiles you can stitch and sculpt together. See the [release notes](CHANGELOG.md#v007-water-gpu-grass-and-stitched-terrain).
 
 ![The Kit editor: the object list and assets on the left, a 3D terrain scene in the viewport with the Rover selected, and the inspector on the right](docs/images/editor.webp)
 
@@ -51,7 +51,8 @@ Plus:
 
 - **Bring your own art.** Sprites, sounds, and 3D models (GLB, glTF, FBX, OBJ, USDZ, STL) with colors, textures and animations. Use **Assets → + → Import files…** or drag files onto Kit.
 - **Physics** (Rapier): rigid bodies, colliders and triggers, all set up in the inspector.
-- **Sculptable terrain**, lights, cameras, and **positional sound**.
+- **Sculptable terrain** with stitched tiles, plus lights, cameras, and **positional sound**.
+- The **[Shaders Circuit](circuit/shaders)** adds animated water, GPU-driven terrain grass, and a visual shader editor for desktop Vulkan. Try the [Grass example](examples/grass).
 - **Particle Emitters** (+ Add component): continuous streams and bursts, with direction, spread, speed, gravity, size, color and an optional texture. They preview live in the editor.
 - **Fog Emitters** (+ Add component) create drifting clouds. Open [Kit Fog](examples/kit_fog) or [Volumetric Fog](examples/volumetric_fog) to see fog in a scene.
 - **Effects:** post-processing volumes for bloom, color grading, fog, depth of field, vignette and more.
@@ -82,11 +83,11 @@ Get the file for your computer from the **[latest release](https://github.com/ca
 
 | Your computer | Download | Then |
 |---|---|---|
-| Mac (Apple Silicon or Intel) | v0.0.6 is coming soon (being signed). Meanwhile: [`kit-0.0.4-macos-arm64.dmg`](https://github.com/caraveo/kit/releases/download/v0.0.4/kit-0.0.4-macos-arm64.dmg) or [`kit-0.0.4-macos-x86_64.dmg`](https://github.com/caraveo/kit/releases/download/v0.0.4/kit-0.0.4-macos-x86_64.dmg) | Open it and drag **Kit** into **Applications**. |
-| Windows 10/11 (most PCs) | `kit-0.0.6-windows-x86_64.zip` | Right-click → **Extract All**, then run **kit-editor.exe**. |
-| Windows 11 on ARM | `kit-0.0.6-windows-arm64.zip` | Same as above. |
-| Ubuntu / Debian | `kit_0.0.6_amd64.deb` (or `_arm64.deb`) | `sudo apt install ./kit_0.0.6_amd64.deb`, then open **Kit** from your apps. |
-| Other Linux | `kit-0.0.6-linux-x86_64.tar.gz` (or `-aarch64`) | `tar -xzf kit-0.0.6-linux-x86_64.tar.gz && cd kit-0.0.6-linux-x86_64 && ./kit-editor` |
+| Mac (Apple Silicon or Intel) | Look for `kit-0.0.7-macos-arm64.dmg` or `kit-0.0.7-macos-x86_64.dmg`. Older downloads: [`kit-0.0.4-macos-arm64.dmg`](https://github.com/caraveo/kit/releases/download/v0.0.4/kit-0.0.4-macos-arm64.dmg) or [`kit-0.0.4-macos-x86_64.dmg`](https://github.com/caraveo/kit/releases/download/v0.0.4/kit-0.0.4-macos-x86_64.dmg) | Open it and drag **Kit** into **Applications**. |
+| Windows 10/11 (most PCs) | `kit-0.0.7-windows-x86_64.zip` | Right-click → **Extract All**, then run **kit-editor.exe**. |
+| Windows 11 on ARM | `kit-0.0.7-windows-arm64.zip` | Same as above. |
+| Ubuntu / Debian | `kit_0.0.7_amd64.deb` (or `_arm64.deb`) | `sudo apt install ./kit_0.0.7_amd64.deb`, then open **Kit** from your apps. |
+| Other Linux | `kit-0.0.7-linux-x86_64.tar.gz` (or `-aarch64`) | `tar -xzf kit-0.0.7-linux-x86_64.tar.gz && cd kit-0.0.7-linux-x86_64 && ./kit-editor` |
 
 Not sure which Mac you have? Apple menu → **About This Mac**: "Chip: Apple M…" means Apple Silicon, "Processor: Intel…" means Intel.
 

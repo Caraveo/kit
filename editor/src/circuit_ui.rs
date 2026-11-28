@@ -75,6 +75,10 @@ pub fn add_component_section(ui: &mut Ui, ed: &mut Editor, e: Entity) {
             if m.circuit.id == "kit.shader" && c.id == "grass" {
                 crate::ui::mark_rect(ui, "add_grass_component", resp.rect);
             }
+            #[cfg(test)]
+            if m.circuit.id == "kit.shader" && c.id == "water" {
+                crate::ui::mark_rect(ui, "add_water_component", resp.rect);
+            }
             let resp = if c.description.is_empty() {
                 resp
             } else {
@@ -134,6 +138,16 @@ fn field(
     ui.horizontal(|ui| {
         let hint = |r: egui::Response| if f.description.is_empty() { r } else { r.on_hover_text(&f.description) };
         match f.kind.as_str() {
+            "color" => {
+                hint(ui.add_sized([110.0, 20.0], egui::Label::new(RichText::new(&label).size(12.0).color(LABEL()))));
+                let hex = v.as_str().unwrap_or("#ffffff").strip_prefix('#').unwrap_or("");
+                let rgb = u32::from_str_radix(hex, 16).unwrap_or(0xffffff);
+                let mut color = [(rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8];
+                if ui.color_edit_button_srgb(&mut color).changed() {
+                    *v = Value::String(format!("#{:02x}{:02x}{:02x}", color[0], color[1], color[2]));
+                    changed = true;
+                }
+            }
             "boolean" => {
                 let mut b = v.as_bool().unwrap_or(false);
                 if hint(ui.checkbox(&mut b, label.as_str())).changed() {

@@ -27,6 +27,19 @@ X scripts without replacing the object's own script. Disabling or uninstalling
 the Circuit hides the component and stops it on the next play session, while
 preserving its scene data.
 
+For a lake, add **Circuits → Water** to an object and position it at the
+waterline. Width and Depth set the rectangular surface size; the object's
+transform also scales and rotates it. Wave height, Wave speed and Opacity are
+editable. On desktop Vulkan, the surface appears in Play with GPU-generated
+waves, translucent turquoise color and sun glints. Compatible adjacent water
+surfaces are instanced. Four crossing waves move in different directions.
+The Shore length, Shore strength and Shore color controls adjust animated
+shallow water and foam against visible opaque terrain and meshes. Shore length
+is a depth-based fade distance, not a physical wave simulation; transparent
+objects do not create shorelines. Reflections are an approximation, not reflections of
+the scene; refraction, underwater caustics and water physics
+are not implemented. Web rendering is not supported yet.
+
 The Circuit contains an early Diagram-like shader graph editor. Run it from a
 source checkout with:
 

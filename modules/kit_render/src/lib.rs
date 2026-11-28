@@ -40,6 +40,20 @@ pub struct TerrainGrass {
     pub shader: String,
 }
 
+/// Play-only water surface controlled by the Shaders Circuit.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Water {
+    pub width: f32,
+    pub depth: f32,
+    pub wave_height: f32,
+    pub wave_speed: f32,
+    pub opacity: f32,
+    pub shore_width: f32,
+    pub shore_strength: f32,
+    /// sRGB shoreline foam color.
+    pub shore_color: [f32; 3],
+}
+
 pub fn terrain_grass_grid(terrain: &Terrain, transform: Mat4, spacing: f32) -> Option<(u32, u32)> {
     if !terrain.size.is_finite()
         || terrain.size <= 0.0

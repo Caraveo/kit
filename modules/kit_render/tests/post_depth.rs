@@ -273,6 +273,217 @@ fn terrain_grass_placement_and_wind_render_on_vulkan() {
 }
 
 #[test]
+fn lake_water_is_translucent_animated_and_instanced_on_vulkan() {
+    let Ok(gfx) = Gfx::new(None, "lake water test") else {
+        eprintln!("no Vulkan device: skipped");
+        return;
+    };
+    let mut world = World::new();
+    let mut entities = Vec::new();
+    for (x, opacity) in [(-2.5, 0.4), (2.5, 0.8)] {
+        let entity = kit_scene::spawn_node(&mut world, "Lake", Transform::from_xyz(x, 0.0, 0.0));
+        world.insert(
+            entity,
+            kit_render::Water {
+                width: 4.0,
+                depth: 4.0,
+                wave_height: 0.15,
+                wave_speed: 1.0,
+                opacity,
+                shore_width: 1.0,
+                shore_strength: 0.8,
+                shore_color: [1.0; 3],
+            },
+        );
+        entities.push(entity);
+    }
+    kit_scene::propagate_transforms(&mut world);
+    let mut v = view(true);
+    v.view = glam::camera::rh::view::look_at_mat4(Vec3::new(0.0, 10.0, 0.0), Vec3::ZERO, Vec3::NEG_Z);
+    v.camera_pos = Vec3::new(0.0, 10.0, 0.0);
+    v.proj = glam::camera::rh::proj::vulkan::orthographic(-6.0, 6.0, -6.0, 6.0, 0.1, 30.0);
+    v.clear = Vec4::new(1.0, 0.0, 0.0, 1.0);
+    v.post = false;
+    let list = kit_render::draw::draw_list(&world, &v, |_| None);
+    let (batches, _) = kit_render::draw::batches(&list.blended, false);
+    assert_eq!(batches.len(), 1);
+    assert_eq!(batches[0].instance_count, 2);
+
+    let mut renderer = Renderer::new(&gfx).unwrap();
+    let extent = vk::Extent2D { width: 64, height: 64 };
+    let format = vk::Format::R8G8B8A8_UNORM;
+    let mut image = Image::new(
+        &gfx,
+        extent,
+        format,
+        vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::TRANSFER_SRC,
+        vk::SampleCountFlags::TYPE_1,
+        "lake water target",
+    )
+    .unwrap();
+    let target = Target { image: image.image, view: image.view, extent, format };
+    let render = |renderer: &mut Renderer, world: &World, v: &View| {
+        renderer.prepare(&gfx, world);
+        let mut result = Ok(());
+        gfx.one_shot(|cmd| {
+            gfx.image_barrier(
+                cmd,
+                image.image,
+                vk::ImageAspectFlags::COLOR,
+                vk::ImageLayout::UNDEFINED,
+                vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL,
+                (vk::PipelineStageFlags::TOP_OF_PIPE, vk::AccessFlags::empty()),
+                (vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT, vk::AccessFlags::COLOR_ATTACHMENT_WRITE),
+            );
+            result = renderer.render(&gfx, cmd, 0, &target, v, world);
+        })
+        .unwrap();
+        result.unwrap();
+        image.read_back(&gfx, vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL).unwrap()
+    };
+    let first = render(&mut renderer, &world, &v);
+    let left = &first[(32 * 64 + 19) * 4..][..4];
+    let right = &first[(32 * 64 + 45) * 4..][..4];
+    assert!(left[0] < 255 && right[0] < 255 && left[1] > 0 && right[2] > 0, "{left:?} {right:?}");
+    let second = world.remove::<kit_render::Water>(entities[1]).unwrap();
+    let single = render(&mut renderer, &world, &v);
+    assert_eq!(left, &single[(32 * 64 + 19) * 4..][..4], "instanced lake must match a single draw");
+    world.insert(entities[1], second);
+    let first_water = world.remove::<kit_render::Water>(entities[0]).unwrap();
+    let single = render(&mut renderer, &world, &v);
+    assert_eq!(right, &single[(32 * 64 + 45) * 4..][..4], "per-instance settings must be preserved");
+    world.insert(entities[0], first_water);
+    v.time = 1.0;
+    let animated = render(&mut renderer, &world, &v);
+    assert_ne!(first, animated, "water waves should animate on the GPU");
+    for entity in entities {
+        world.get_mut::<kit_render::Water>(entity).unwrap().wave_speed = 0.0;
+    }
+    let still = render(&mut renderer, &world, &v);
+    v.time = 3.0;
+    assert_eq!(still, render(&mut renderer, &world, &v), "zero speed should freeze the water");
+    image.destroy(&gfx);
+    renderer.destroy(&gfx);
+}
+
+#[test]
+fn lake_shoreline_responds_to_terrain_and_mesh_depth() {
+    let _ = env_logger::builder().is_test(true).try_init();
+    let Ok(mut gfx) = Gfx::new(None, "shoreline test") else {
+        eprintln!("no Vulkan device: skipped");
+        return;
+    };
+    for (samples, perspective) in [
+        (gfx.caps.msaa, false),
+        (gfx.caps.msaa, true),
+        (vk::SampleCountFlags::TYPE_1, false),
+        (vk::SampleCountFlags::TYPE_1, true),
+    ] {
+        gfx.caps.msaa = samples;
+        let mut world = World::new();
+        let lake = kit_scene::spawn_node(&mut world, "Lake", Transform::IDENTITY);
+        world.insert(
+            lake,
+            kit_render::Water {
+                width: 10.0,
+                depth: 10.0,
+                wave_height: 0.0,
+                wave_speed: 0.0,
+                opacity: 1.0,
+                shore_width: 1.0,
+                shore_strength: 1.0,
+                shore_color: [1.0, 0.0, 0.0],
+            },
+        );
+        let terrain = kit_scene::spawn_node(&mut world, "Terrain", Transform::from_xyz(-2.0, -0.1, 0.0));
+        world.insert(terrain, kit_gamesys::Terrain::flat(2.0, 3));
+        let cube = kit_scene::spawn_node(&mut world, "Rock", Transform::from_xyz(2.0, -0.6, 0.0));
+        world.insert(cube, Model { mesh: MeshKind::Cube, ..Default::default() });
+        kit_scene::propagate_transforms(&mut world);
+
+        let mut v = view(true);
+        v.view = glam::camera::rh::view::look_at_mat4(Vec3::new(0.0, 10.0, 0.0), Vec3::ZERO, Vec3::NEG_Z);
+        v.camera_pos = Vec3::new(0.0, 10.0, 0.0);
+        v.proj = if perspective {
+            glam::camera::rh::proj::vulkan::perspective(2.0 * 0.6_f32.atan(), 1.0, 0.1, 30.0)
+        } else {
+            glam::camera::rh::proj::vulkan::orthographic(-6.0, 6.0, -6.0, 6.0, 0.1, 30.0)
+        };
+        v.post = false;
+        let mut renderer = Renderer::new(&gfx).unwrap();
+        let extent = vk::Extent2D { width: 96, height: 96 };
+        let format = vk::Format::R8G8B8A8_UNORM;
+        let mut image = Image::new(
+            &gfx,
+            extent,
+            format,
+            vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::TRANSFER_SRC,
+            vk::SampleCountFlags::TYPE_1,
+            "shoreline target",
+        )
+        .unwrap();
+        let target = Target { image: image.image, view: image.view, extent, format };
+        let render = |renderer: &mut Renderer, world: &World| {
+            renderer.prepare(&gfx, world);
+            let mut result = Ok(());
+            gfx.one_shot(|cmd| {
+                gfx.image_barrier(
+                    cmd,
+                    image.image,
+                    vk::ImageAspectFlags::COLOR,
+                    vk::ImageLayout::UNDEFINED,
+                    vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL,
+                    (vk::PipelineStageFlags::TOP_OF_PIPE, vk::AccessFlags::empty()),
+                    (vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT, vk::AccessFlags::COLOR_ATTACHMENT_WRITE),
+                );
+                result = renderer.render(&gfx, cmd, 0, &target, &v, world);
+            })
+            .unwrap();
+            result.unwrap();
+            image.read_back(&gfx, vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL).unwrap()
+        };
+        let shore = render(&mut renderer, &world);
+        world.get_mut::<kit_render::Water>(lake).unwrap().shore_strength = 0.0;
+        let plain = render(&mut renderer, &world);
+        for (name, x) in [("terrain", 32), ("mesh", 64)] {
+            let at = (48 * 96 + x) * 4;
+            let (a, b) = (&shore[at..at + 4], &plain[at..at + 4]);
+            assert!(a[0] > b[0] + 20 && a[1] < b[1], "{name}: shore {a:?}, plain {b:?}");
+        }
+        let outside = (48 * 96 + 48) * 4;
+        assert_eq!(&shore[outside..outside + 4], &plain[outside..outside + 4], "no effect without geometry");
+        world.get_mut::<kit_render::Water>(lake).unwrap().shore_strength = 1.0;
+        world.get_mut::<kit_render::Water>(lake).unwrap().shore_color = [0.0, 1.0, 0.0];
+        let green = render(&mut renderer, &world);
+        for x in [32, 64] {
+            let at = (48 * 96 + x) * 4;
+            assert!(green[at + 1] > shore[at + 1] && green[at] < shore[at], "color should affect shoreline");
+        }
+        world.get_mut::<kit_render::Water>(lake).unwrap().shore_width = 0.0;
+        assert_eq!(plain, render(&mut renderer, &world), "zero width disables shoreline");
+        world.get_mut::<kit_render::Water>(lake).unwrap().shore_width = 1.0;
+        world.get_mut::<Transform>(cube).unwrap().translation.y = 0.2;
+        kit_scene::propagate_transforms(&mut world);
+        let above = render(&mut renderer, &world);
+        world.get_mut::<kit_render::Water>(lake).unwrap().shore_strength = 0.0;
+        let above_plain = render(&mut renderer, &world);
+        let at = (48 * 96 + 64) * 4;
+        assert_eq!(&above[at..at + 4], &above_plain[at..at + 4], "rock above water must occlude the surface");
+        let mut result = Ok(());
+        gfx.one_shot(|cmd| {
+            result = renderer.render_debug_depth(&gfx, cmd, &target, &v, &world, 20.0);
+        })
+        .unwrap();
+        result.unwrap();
+        let depth = image.read_back(&gfx, vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL).unwrap();
+        let terrain_depth = depth[(48 * 96 + 32) * 4] as f32 / 255.0 * 20.0;
+        assert!((terrain_depth - 10.1).abs() < 0.2, "post-processing must see terrain depth: {terrain_depth}");
+        image.destroy(&gfx);
+        renderer.destroy(&gfx);
+    }
+}
+
+#[test]
 fn compatible_models_render_as_instances_with_distinct_transforms_and_colors() {
     let Ok(gfx) = Gfx::new(None, "instanced models") else {
         eprintln!("no Vulkan device: skipped");

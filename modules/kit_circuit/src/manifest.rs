@@ -171,7 +171,7 @@ pub struct Entry {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ConfigField {
-    /// `string`, `integer`, `number`, `boolean`, `url` or `choice`.
+    /// `string`, `integer`, `number`, `boolean`, `url`, `choice` or `color` (hex RGB).
     #[serde(rename = "type")]
     pub kind: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -341,7 +341,7 @@ fn check_field(what: &str, key: &str, f: &ConfigField) -> Result<()> {
     if !key_ok(key) {
         bail!("{what}: keys are lowercase letters, digits and _");
     }
-    if !["string", "integer", "number", "boolean", "url", "choice"].contains(&f.kind.as_str()) {
+    if !["string", "integer", "number", "boolean", "url", "choice", "color"].contains(&f.kind.as_str()) {
         bail!("{what}: unknown type \"{}\"", f.kind);
     }
     if f.kind == "choice" && f.options.is_empty() {
@@ -353,6 +353,9 @@ fn check_field(what: &str, key: &str, f: &ConfigField) -> Result<()> {
             "integer" => d.is_integer(),
             "number" => d.is_float() || d.is_integer(),
             "choice" => d.as_str().is_some_and(|s| f.options.iter().any(|o| o == s)),
+            "color" => d.as_str().is_some_and(|s| {
+                s.len() == 7 && s.starts_with('#') && s.as_bytes()[1..].iter().all(u8::is_ascii_hexdigit)
+            }),
             _ => d.is_str(),
         };
         if !ok {
@@ -371,6 +374,7 @@ impl ConfigField {
             (None, "integer") => serde_json::json!(0),
             (None, "number") => serde_json::json!(0.0),
             (None, "choice") => serde_json::Value::String(self.options.first().cloned().unwrap_or_default()),
+            (None, "color") => serde_json::Value::String("#ffffff".into()),
             (None, _) => serde_json::Value::String(String::new()),
         }
     }
@@ -469,6 +473,15 @@ runtime = ["scripts/Multiplayer.x"]
             Manifest::parse(&text.replace("default = \"sector\"", "default = \"moon\"")).is_err(),
             "defaults must be valid"
         );
+    }
+
+    #[test]
+    fn color_field_defaults_require_hex_rgb() {
+        let text = format!("{SAMPLE}\n[config.tint]\ntype = \"color\"\ndefault = \"#d9fff2\"\n");
+        let manifest = Manifest::parse(&text).unwrap();
+        assert_eq!(manifest.config["tint"].default_json(), "#d9fff2");
+        assert!(Manifest::parse(&text.replace("#d9fff2", "#zzfff2")).is_err());
+        assert!(Manifest::parse(&text.replace("#d9fff2", "#fff")).is_err());
     }
 
     #[test]

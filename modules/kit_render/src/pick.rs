@@ -89,7 +89,7 @@ pub fn pick(world: &World, ray: &Ray) -> Option<Entity> {
                 })
             } else {
                 match m.mesh {
-                    MeshKind::Cube => ray.hit_box(g, Vec3::splat(0.5)),
+                    MeshKind::Cube | MeshKind::Pyramid => ray.hit_box(g, Vec3::splat(0.5)),
                     MeshKind::Plane => ray.hit_box(g, Vec3::new(0.5, 0.01, 0.5)),
                     MeshKind::Quad => ray.hit_box(g, Vec3::new(0.5, 0.5, 0.01)),
                     MeshKind::Cylinder => ray.hit_box(g, Vec3::new(0.5, 0.5, 0.5)),

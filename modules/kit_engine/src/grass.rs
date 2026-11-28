@@ -114,7 +114,7 @@ impl Module for GrassModule {
     }
 }
 
-fn enabled(res: &Resources) -> bool {
+pub(crate) fn shader_circuit_enabled(res: &Resources) -> bool {
     let lock = res.read_text("circuits.lock").ok().and_then(|s| s.parse::<toml::Table>().ok());
     let active = lock.as_ref().and_then(|l| l.get("circuit")).and_then(|c| c.as_array()).and_then(|list| {
         list.iter().find(|c| {
@@ -130,7 +130,11 @@ fn enabled(res: &Resources) -> bool {
                 .get("version")
                 .and_then(|v| v.as_str())
                 .is_some_and(|version| circuit.and_then(|c| c.get("version")).and_then(|v| v.as_str()) == Some(version))
-    }) && [FIELD_SCRIPT, CLUMP, WIND, SHADER].iter().all(|path| res.exists(path))
+    })
+}
+
+fn enabled(res: &Resources) -> bool {
+    shader_circuit_enabled(res) && [FIELD_SCRIPT, CLUMP, WIND, SHADER].iter().all(|path| res.exists(path))
 }
 
 fn remove_controller(world: &mut World, controller: Entity) {

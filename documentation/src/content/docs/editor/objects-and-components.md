@@ -10,7 +10,7 @@ Use **＋ New → Object**, the **+** above the object list, or right-click → 
 | Object | What you get |
 |---|---|
 | Empty | Just a transform. Good for grouping. |
-| Cube, Sphere, Plane, Cylinder, Torus, Quad | A **Model** with that mesh. A new Plane is sized as a 10 × 10 floor. |
+| Cube, Sphere, Pyramid, Plane, Cylinder, Torus, Quad | A **Model** with that mesh. A new Plane is sized as a 10 × 10 floor. |
 | Sprite | A flat picture (2D). |
 | Camera / Camera (2D) | A perspective or orthographic camera. |
 | Light | A directional light (sun). |

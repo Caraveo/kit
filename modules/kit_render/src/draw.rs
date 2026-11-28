@@ -24,6 +24,7 @@ pub struct FrameUniforms {
     pub light_dir: [f32; 4],
     pub light_color: [f32; 4],
     pub params: [f32; 4],
+    pub inv_view_proj: [[f32; 4]; 4],
 }
 
 /// Per-draw shader data (`Push` in shaders.wgsl).
@@ -56,6 +57,7 @@ pub fn frame_uniforms(world: &World, view: &View) -> FrameUniforms {
             if view.grid == Some(GridPlane::XY) { 1.0 } else { 0.0 },
             view.grid_fade,
         ],
+        inv_view_proj: view.view_proj().inverse().to_cols_array_2d(),
     }
 }
 
@@ -117,6 +119,8 @@ impl ImportedGeometry {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Geometry {
     Builtin(MeshKind),
+    /// GPU-generated lake surface; currently rendered on Vulkan only.
+    Water,
     /// An imported model, by its project path.
     Imported(String),
     /// A mesh deformed on the CPU for this entity (see [`Deformed`]).
@@ -393,6 +397,39 @@ pub fn draw_list<'a>(world: &World, view: &View, imported: impl Fn(&str) -> Opti
                 ),
             };
             blended.push(((view.view * g.0.w_axis).z, item));
+        }
+    }
+    if let Some(waters) = world.storage::<crate::Water>() {
+        for (e, water) in waters.iter().filter(|(e, _)| kit_scene::is_active(world, *e)) {
+            let Some(g) = world.get::<GlobalTransform>(e) else { continue };
+            let transform = g.0 * Mat4::from_scale(Vec3::new(water.width, 1.0, water.depth));
+            if !transform.is_finite() || transform.determinant().abs() <= 1e-10 || water.opacity <= 0.0 {
+                continue;
+            }
+            blended.push((
+                (view.view * transform.w_axis).z,
+                DrawItem {
+                    geometry: Geometry::Water,
+                    first: 0,
+                    count: None,
+                    pass: Pass::Blended,
+                    texture: String::new(),
+                    fragment_shader: String::new(),
+                    uniforms: uniforms(
+                        transform,
+                        Vec4::new(0.0, 0.0, 0.0, water.opacity),
+                        [0.0; 4],
+                        [water.wave_height, water.wave_speed, water.shore_width, water.shore_strength],
+                        srgb_to_linear(Vec4::from_array([
+                            water.shore_color[0],
+                            water.shore_color[1],
+                            water.shore_color[2],
+                            1.0,
+                        ]))
+                        .to_array(),
+                    ),
+                },
+            ));
         }
     }
     fog_items(world, view, &mut blended);

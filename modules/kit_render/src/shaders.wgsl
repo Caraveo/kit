@@ -9,12 +9,14 @@ struct Frame {
     light_color: vec4<f32>,
     // x: lighting on, y: time, z: grid plane (0 = XZ, 1 = XY), w: grid fade distance
     params: vec4<f32>,
+    inv_view_proj: mat4x4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> frame: Frame;
 @group(1) @binding(0) var tex: texture_2d<f32>;
 @group(1) @binding(1) var samp: sampler;
 @group(3) @binding(0) var<storage, read> grass_heights: array<f32>;
+@group(2) @binding(0) var shore_depth: texture_depth_multisampled_2d;
 
 struct Push {
     model: mat4x4<f32>,
@@ -93,6 +95,93 @@ fn vs_instanced(v: VIn, instance: Instance) -> VOut {
     o.surface = instance.surface;
     o.emission = instance.emission;
     return o;
+}
+
+fn water_vertex(vertex: u32, model: mat4x4<f32>, color: vec4<f32>, surface: vec4<f32>, emission: vec4<f32>) -> VOut {
+    let cell = vertex / 6u;
+    let corner = vertex % 6u;
+    let xs = array<f32, 6>(0.0, 1.0, 1.0, 0.0, 1.0, 0.0);
+    let zs = array<f32, 6>(1.0, 1.0, 0.0, 1.0, 0.0, 0.0);
+    let uv = (vec2<f32>(f32(cell % 48u), f32(cell / 48u)) + vec2<f32>(xs[corner], zs[corner])) / 48.0;
+    let base = (model * vec4<f32>(uv.x - 0.5, 0.0, uv.y - 0.5, 1.0)).xyz;
+    let axis_x = model[0].xyz;
+    let axis_z = model[2].xyz;
+    let up = normalize(model[1].xyz);
+    let time = frame.params.y * surface.y;
+    let directions = array<vec2<f32>, 4>(
+        vec2<f32>(0.83, 0.56), vec2<f32>(-0.42, 0.91),
+        vec2<f32>(-0.95, -0.31), vec2<f32>(0.22, -0.98));
+    let frequencies = array<f32, 4>(1.35, 2.4, 1.8, 3.1);
+    let speeds = array<f32, 4>(1.2, -0.85, 0.67, -1.05);
+    let weights = array<f32, 4>(0.38, 0.25, 0.22, 0.15);
+    var height = 0.0;
+    var slope = vec2<f32>(0.0);
+    for (var n = 0u; n < 4u; n++) {
+        let phase = dot(base.xz, directions[n]) * frequencies[n] + time * speeds[n];
+        height += weights[n] * sin(phase);
+        slope += weights[n] * frequencies[n] * cos(phase) * directions[n];
+    }
+    height *= surface.x;
+    slope *= surface.x;
+    let dx = axis_x + up * dot(slope, axis_x.xz);
+    let dz = axis_z + up * dot(slope, axis_z.xz);
+    let handedness = sign(dot(cross(axis_z, axis_x), up));
+    let world = base + up * height;
+    var o: VOut;
+    o.clip = frame.view_proj * vec4<f32>(world, 1.0);
+    o.world = world;
+    o.normal = normalize(cross(dz, dx) * handedness);
+    o.uv = uv;
+    o.color = color;
+    o.extra = vec4<f32>(0.0);
+    o.surface = surface;
+    o.emission = emission;
+    return o;
+}
+
+@vertex
+fn vs_water(@builtin(vertex_index) vertex: u32) -> VOut {
+    return water_vertex(vertex, pc.model, pc.color, pc.surface, pc.emission);
+}
+
+@vertex
+fn vs_water_instanced(@builtin(vertex_index) vertex: u32, instance: Instance) -> VOut {
+    let model = mat4x4<f32>(instance.m0, instance.m1, instance.m2, instance.m3);
+    return water_vertex(vertex, model, instance.color, instance.surface, instance.emission);
+}
+
+@fragment
+fn fs_water(i: VOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+    let normal = normalize(select(-i.normal, i.normal, front));
+    let view = normalize(frame.camera_pos.xyz - i.world);
+    let light = normalize(-frame.light_dir.xyz);
+    let fresnel = pow(1.0 - clamp(abs(dot(normal, view)), 0.0, 1.0), 4.0);
+    let time = frame.params.y * i.surface.y;
+    let ripple_a = sin(dot(i.world.xz, vec2<f32>(3.1, 1.8)) + time * 1.7);
+    let ripple_b = sin(dot(i.world.xz, vec2<f32>(-2.0, 4.0)) - time * 1.1);
+    let ripple = (ripple_a + ripple_b) * 0.5;
+    let shallow = vec3<f32>(0.025, 0.32, 0.36);
+    let deep = vec3<f32>(0.015, 0.12, 0.19);
+    var color = mix(deep, shallow, 0.55 + 0.25 * ripple);
+    color = mix(color, vec3<f32>(0.30, 0.52, 0.63), fresnel * 0.65);
+    let half_vector = normalize(light + view);
+    let glint = pow(max(dot(normal, half_vector), 0.0), 160.0);
+    color += frame.light_color.rgb * glint * (0.65 + 0.35 * ripple * ripple);
+    let size = vec2<f32>(textureDimensions(shore_depth));
+    let pixel = vec2<i32>(clamp(i.clip.xy, vec2<f32>(0.0), size - vec2<f32>(1.0)));
+    let scene_depth = textureLoad(shore_depth, pixel, 0);
+    if (scene_depth < 0.999999 && i.surface.z > 0.0 && i.surface.w > 0.0) {
+        let ndc = (i.clip.xy / size) * 2.0 - vec2<f32>(1.0);
+        let scene_h = frame.inv_view_proj * vec4<f32>(ndc, scene_depth, 1.0);
+        let scene_world = scene_h.xyz / scene_h.w;
+        let depth = abs(dot(scene_world - i.world, normal));
+        let shallow = 1.0 - smoothstep(0.0, i.surface.z, depth);
+        let foam = 1.0 - smoothstep(0.0, i.surface.z * 0.22, depth);
+        let flecks = smoothstep(-0.3, 0.5, ripple_a * ripple_b + 0.15);
+        color = mix(color, vec3<f32>(0.09, 0.48, 0.43), shallow * 0.45 * i.surface.w);
+        color = mix(color, i.emission.rgb, foam * (0.65 + 0.35 * flecks) * i.surface.w);
+    }
+    return vec4<f32>(color, clamp(i.color.a + fresnel * (1.0 - i.color.a) * 0.35, 0.0, 1.0));
 }
 
 // Terrain grass is generated per instance: no per-blade objects or scripts.

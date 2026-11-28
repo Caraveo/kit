@@ -1,15 +1,23 @@
 # Changelog
 
-## v0.0.7: Shaders and grass
+## v0.0.7: Water, GPU grass, and stitched terrain
 
-- The early Shaders Circuit includes a visual editor, GPU preview, and desktop
-  Vulkan material shaders.
-- Add the Grass Circuit component to models, terrain, or empty objects. Terrain
-  grass is placed and animated on the GPU, with longer blades curving more;
-  model and field grass use X scripts.
-- Compatible Vulkan main-pass draws are instanced; transparent draws retain
-  their order.
-- Water shaders are planned next.
+### Shaders Circuit
+
+- **Water** creates animated, translucent surfaces for lakes and other bodies of water. Adjust wave height and speed, opacity, and the color, length, and strength of shoreline foam where water meets opaque terrain and meshes. Water rendering is available on desktop Vulkan.
+- **Grass** can cover terrain, models, and empty objects. On desktop Vulkan, terrain grass is placed and animated on the GPU. Longer blades bend more in the wind. Model and field grass use x scripts. Open the [Grass example](https://github.com/Caraveo/kit/tree/v0.0.7/examples/grass) to try it.
+- The early visual shader editor includes a GPU preview and desktop Vulkan material shaders.
+
+### Terrain and rendering
+
+- **Add Stitched Terrain** from the Scene View context menu. Snap a new tile to a free edge and sculpt across the shared boundary.
+- Vulkan batches compatible draws with instancing, including compatible water surfaces. Transparent draws retain their order.
+
+### Editor and publishing
+
+- Open scripts in asset previews, inspect Fabs in 3D, and filter project search by result type.
+- New cameras start at the current editor view. Detached editor popup windows improve access to tools.
+- The Publish Circuit supports desktop platforms and expanded Kit Store listing details.
 
 ## v0.0.6: Cinematics, Particles, Fog and a much bigger x
 

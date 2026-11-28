@@ -29,6 +29,7 @@ mod rigg_mode;
 mod rigg_timeline;
 mod settings;
 mod state;
+mod stitched_terrain;
 mod templates;
 mod terrain_tools;
 mod theme;

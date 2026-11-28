@@ -1,0 +1,32 @@
+name: kit-engine
+title: KIT Game Engine
+base: core24
+version: '0.0.5'
+summary: Native game development engine
+description: |
+  Tell stories. Craft your game.
+  KIT is a native game development engine.
+
+grade: stable
+confinement: classic
+
+platforms:
+  amd64:
+
+apps:
+  kit-engine:
+    command: kit-editor
+    desktop: usr/share/applications/io.github.caraveo.Kit.desktop
+  player:
+    command: kit-player
+
+parts:
+  kit-release:
+    plugin: nil
+    source: https://github.com/Caraveo/kit/releases/download/v0.0.5/kit-0.0.5-linux-x86_64.tar.gz
+    source-checksum: sha256/d979d70f5e320eda8774fd1113b1b399940297619f25cca7edd4c158de001628
+    override-build: |
+      cp -a kit-editor kit-player ffmpeg players examples LICENSE BRANDING.md README.md "$CRAFT_PART_INSTALL/"
+      install -Dm644 kit.png "$CRAFT_PART_INSTALL/usr/share/icons/kit.png"
+      install -Dm644 io.github.caraveo.Kit.desktop "$CRAFT_PART_INSTALL/usr/share/applications/io.github.caraveo.Kit.desktop"
+      sed -i 's|^Icon=.*|Icon=${SNAP}/usr/share/icons/kit.png|' "$CRAFT_PART_INSTALL/usr/share/applications/io.github.caraveo.Kit.desktop"

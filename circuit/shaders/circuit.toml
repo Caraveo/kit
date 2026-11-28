@@ -64,3 +64,72 @@ description = "Multiplier for blade length, measured outward from the surface."
 default = 1.0
 min = 0.1
 max = 5.0
+
+[[component]]
+id = "water"
+name = "Water"
+description = "Create an animated lake surface at this object's position. Appears in Play on desktop Vulkan."
+
+[[component.fields]]
+key = "width"
+type = "number"
+label = "Width"
+default = 10.0
+min = 0.1
+max = 1000.0
+
+[[component.fields]]
+key = "depth"
+type = "number"
+label = "Depth"
+description = "Surface size along the object's Z axis, not water depth."
+default = 10.0
+min = 0.1
+max = 1000.0
+
+[[component.fields]]
+key = "wave_height"
+type = "number"
+label = "Wave height"
+default = 0.15
+min = 0.0
+max = 2.0
+
+[[component.fields]]
+key = "wave_speed"
+type = "number"
+label = "Wave speed"
+default = 1.0
+min = 0.0
+max = 5.0
+
+[[component.fields]]
+key = "opacity"
+type = "number"
+label = "Opacity"
+default = 0.75
+min = 0.0
+max = 1.0
+
+[[component.fields]]
+key = "shore_width"
+type = "number"
+label = "Shore length"
+description = "Distance through shallow water over which the shoreline effect fades."
+default = 1.0
+min = 0.0
+max = 20.0
+
+[[component.fields]]
+key = "shore_strength"
+type = "number"
+label = "Shore strength"
+default = 0.8
+min = 0.0
+max = 1.0
+
+[[component.fields]]
+key = "shore_color"
+type = "color"
+label = "Shore color"
+default = "#d9fff2"

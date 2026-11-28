@@ -73,6 +73,19 @@ impl Harness {
         self.frame(vec![]);
     }
 
+    fn right_click(&mut self, pos: Pos2) {
+        self.frame(vec![Event::PointerMoved(pos)]);
+        for pressed in [true, false] {
+            self.frame(vec![Event::PointerButton {
+                pos,
+                button: PointerButton::Secondary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            }]);
+        }
+        self.frame(vec![]);
+    }
+
     fn assets_tab(&mut self) {
         let tab = ui::marked(&self.ctx, "assets_tab").expect("Assets tab").center();
         self.click(tab);
@@ -1070,6 +1083,94 @@ fn sculpting_raises_terrain_under_the_brush() {
 }
 
 #[test]
+fn scene_menu_adds_plane_and_pyramid_and_preserves_orbit() {
+    let mut h = Harness::new("scene_menu_primitives");
+    let point = h.st.viewport_rect.center_top() + Vec2::new(0.0, 100.0);
+    h.right_click(point);
+    h.click(ui::marked(&h.ctx, "viewport_add_pyramid").expect("pyramid in scene menu").center());
+    let pyramid = h.ed.selected.unwrap();
+    assert_eq!(h.ed.world().get::<kit::gamesys::Model>(pyramid).unwrap().mesh, kit::gamesys::MeshKind::Pyramid);
+    let scene = kit::gamesys::save_scene(h.ed.world());
+    let scene = kit::gamesys::SceneFile::from_json(&scene.to_json()).unwrap();
+    assert!(scene.entities.iter().any(|e| e.model.as_ref().is_some_and(|m| m.mesh == kit::gamesys::MeshKind::Pyramid)));
+    h.wait(0.5);
+    h.right_click(point);
+    h.click(ui::marked(&h.ctx, "viewport_add_plane").expect("plane in scene menu").center());
+    let plane = h.ed.selected.unwrap();
+    assert_eq!(h.ed.world().get::<kit::gamesys::Model>(plane).unwrap().mesh, kit::gamesys::MeshKind::Plane);
+    let yaw = h.ed.camera.yaw;
+    h.frame(vec![
+        Event::PointerMoved(point),
+        Event::PointerButton {
+            pos: point,
+            button: PointerButton::Secondary,
+            pressed: true,
+            modifiers: Modifiers::NONE,
+        },
+    ]);
+    h.frame(vec![Event::PointerMoved(point + Vec2::new(50.0, 20.0))]);
+    h.frame(vec![Event::PointerButton {
+        pos: point + Vec2::new(50.0, 20.0),
+        button: PointerButton::Secondary,
+        pressed: false,
+        modifiers: Modifiers::NONE,
+    }]);
+    assert_ne!(h.ed.camera.yaw, yaw);
+}
+
+#[test]
+fn scene_menu_places_and_cancels_stitched_terrain() {
+    let mut h = Harness::new("scene_menu_stitched");
+    let source = h.ed.spawn(crate::state::Preset::Terrain, None);
+    h.ed.app.world.insert(source, kit::gamesys::Terrain::flat(8.0, 9));
+    h.ed.camera.frame(kit::math::Vec3::new(4.0, 0.0, 0.0), 12.0);
+    h.frame(vec![]);
+    let menu_point = h.st.viewport_rect.center_top() + Vec2::new(0.0, 100.0);
+    h.right_click(menu_point);
+    h.click(ui::marked(&h.ctx, "viewport_add_stitched_terrain").expect("stitched terrain in scene menu").center());
+    let rect = h.st.viewport_rect;
+    let view = h.ed.camera.view(rect.width() / rect.height());
+    let at = crate::canvas::to_screen(view.view_proj(), rect, kit::math::Vec3::new(8.0, 0.0, 0.0)).unwrap();
+    h.frame(vec![Event::PointerMoved(at)]);
+    h.click(at);
+    let placed = h.ed.selected.unwrap();
+    assert_ne!(source, placed);
+    assert!(crate::stitched_terrain::same_group(h.ed.world(), source, placed));
+    assert_eq!(h.ed.world().query::<(kit::gamesys::Terrain,)>().len(), 2);
+    h.ed.selected = Some(source);
+    h.ed.settings.sculpt = Some(kit::gamesys::SculptTool::Raise);
+    h.ed.settings.brush_radius = 2.0;
+    let seam = crate::canvas::to_screen(view.view_proj(), rect, kit::math::Vec3::new(4.0, 0.0, 0.0)).unwrap();
+    h.frame(vec![Event::PointerMoved(seam)]);
+    h.frame(vec![Event::PointerButton {
+        pos: seam,
+        button: PointerButton::Primary,
+        pressed: true,
+        modifiers: Modifiers::NONE,
+    }]);
+    for _ in 0..10 {
+        h.frame(vec![Event::PointerMoved(seam)]);
+    }
+    h.frame(vec![Event::PointerButton {
+        pos: seam,
+        button: PointerButton::Primary,
+        pressed: false,
+        modifiers: Modifiers::NONE,
+    }]);
+    let a = h.ed.world().get::<kit::gamesys::Terrain>(source).unwrap();
+    let b = h.ed.world().get::<kit::gamesys::Terrain>(placed).unwrap();
+    assert!(a.sample(8, 4) > 0.0);
+    assert_eq!(a.sample(8, 4), b.sample(0, 4));
+    drop((a, b));
+    h.wait(0.5);
+    h.right_click(menu_point);
+    h.click(ui::marked(&h.ctx, "viewport_add_stitched_terrain").unwrap().center());
+    h.key(Key::Escape);
+    h.click(at);
+    assert_eq!(h.ed.world().query::<(kit::gamesys::Terrain,)>().len(), 2);
+}
+
+#[test]
 fn selecting_a_camera_shows_its_preview() {
     let mut h = Harness::new("preview");
     h.frame(vec![]);
@@ -1842,6 +1943,17 @@ fn installed_shaders_offers_grass_component() {
         enabled: true,
     });
     lock.save(&h.dir).unwrap();
+    h.frame(vec![]);
+    h.click(ui::marked(&h.ctx, "add_component_menu").unwrap().center());
+    h.frame(vec![]);
+    h.click(ui::marked(&h.ctx, "add_water_component").expect("Water menu item").center());
+    let extra = h.ed.world().get_cloned::<kit::gamesys::ExtraData>(cube).unwrap();
+    assert_eq!(extra.0["water"]["width"], 10.0);
+    assert_eq!(extra.0["water"]["wave_height"], 0.15);
+    assert_eq!(extra.0["water"]["shore_color"], "#d9fff2");
+    let scene = kit::gamesys::save_scene(h.ed.world());
+    assert_eq!(scene.entities.iter().find(|e| e.name == "Cube").unwrap().extra["water"]["opacity"], 0.75);
+    h.ed.app.world.get_mut::<kit::gamesys::ExtraData>(cube).unwrap().0.remove("water");
     h.frame(vec![]);
     h.click(ui::marked(&h.ctx, "add_component_menu").unwrap().center());
     h.frame(vec![]);

@@ -320,7 +320,7 @@ impl Renderer {
         uniforms.view_proj = matrix.to_cols_array_2d();
         self.ubo.write(slot as usize * UBO_STRIDE as usize, std::slice::from_ref(&uniforms));
         self.pipelines_for(gfx, HDR)?;
-        let pipeline = self.pipelines[&HDR].mesh;
+        let pipeline = self.pipelines[&HDR].shadow_mesh;
         let resources = world.try_resource::<Resources>();
         let list =
             draw::draw_list(world, &shadow_view, |asset| resources.as_ref().and_then(|r| self.imported(r, asset)));
@@ -378,6 +378,7 @@ impl Renderer {
                         .and_then(|r| r.resolve(asset).ok())
                         .and_then(|p| self.imported_meshes.get(&p)?.as_ref().map(|m| &m.mesh)),
                     draw::Geometry::Deformed(e) => self.deformed.get(e).map(|(_, m, _)| m),
+                    draw::Geometry::Water => None,
                 }) else {
                     return;
                 };

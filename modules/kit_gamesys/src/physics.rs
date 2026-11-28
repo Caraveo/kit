@@ -44,7 +44,7 @@ impl ColliderShape {
     pub fn fit(mesh: crate::MeshKind) -> Self {
         use crate::MeshKind::*;
         match mesh {
-            Cube => ColliderShape::Box { size: Vec3::ONE },
+            Cube | Pyramid => ColliderShape::Box { size: Vec3::ONE },
             Sphere => ColliderShape::Sphere { radius: 0.5 },
             Plane => ColliderShape::Box { size: Vec3::new(1.0, 0.02, 1.0) },
             Quad => ColliderShape::Box { size: Vec3::new(1.0, 1.0, 0.02) },

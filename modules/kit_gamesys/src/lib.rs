@@ -134,11 +134,19 @@ pub enum MeshKind {
     Quad,
     Cylinder,
     Torus,
+    Pyramid,
 }
 
 impl MeshKind {
-    pub const ALL: [MeshKind; 6] =
-        [MeshKind::Cube, MeshKind::Sphere, MeshKind::Plane, MeshKind::Quad, MeshKind::Cylinder, MeshKind::Torus];
+    pub const ALL: [MeshKind; 7] = [
+        MeshKind::Cube,
+        MeshKind::Sphere,
+        MeshKind::Plane,
+        MeshKind::Quad,
+        MeshKind::Cylinder,
+        MeshKind::Torus,
+        MeshKind::Pyramid,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -148,13 +156,14 @@ impl MeshKind {
             MeshKind::Quad => "Quad",
             MeshKind::Cylinder => "Cylinder",
             MeshKind::Torus => "Torus",
+            MeshKind::Pyramid => "Pyramid",
         }
     }
 
     /// Local-space bounding radius (meshes are unit sized around the origin).
     pub fn bounding_radius(self) -> f32 {
         match self {
-            MeshKind::Cube => 0.87,
+            MeshKind::Cube | MeshKind::Pyramid => 0.87,
             MeshKind::Sphere | MeshKind::Cylinder => 0.71,
             MeshKind::Plane | MeshKind::Quad => 0.71,
             MeshKind::Torus => 0.65,

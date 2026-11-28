@@ -115,6 +115,7 @@ struct Pipelines {
     terrain: vk::Pipeline,
     terrain_wire: Option<vk::Pipeline>,
     mesh: vk::Pipeline,
+    shadow_mesh: vk::Pipeline,
     mesh_blend: vk::Pipeline,
     mesh_instanced: vk::Pipeline,
     mesh_blend_instanced: vk::Pipeline,
@@ -124,13 +125,17 @@ struct Pipelines {
     sprite: vk::Pipeline,
     grid: vk::Pipeline,
     backdrop: vk::Pipeline,
+    water: vk::Pipeline,
+    water_instanced: vk::Pipeline,
 }
 
 struct Attachments {
     format: vk::Format,
     extent: vk::Extent2D,
+    store_color: bool,
     color: Option<Image>,
     depth: Image,
+    water_depth_set: vk::DescriptorSet,
 }
 
 pub struct Renderer {
@@ -141,6 +146,7 @@ pub struct Renderer {
     shader: ShaderModule,
     set0_layout: vk::DescriptorSetLayout,
     set1_layout: vk::DescriptorSetLayout,
+    water_layout: vk::DescriptorSetLayout,
     grass_layout: vk::DescriptorSetLayout,
     layout: vk::PipelineLayout,
     pool: vk::DescriptorPool,
@@ -178,7 +184,12 @@ pub struct Renderer {
 impl Renderer {
     pub fn new(gfx: &Gfx) -> Result<Self> {
         let device = &gfx.device;
-        let shader = kit_graphics::compile_wgsl(gfx, SHADER_SRC, "kit builtin")?;
+        let source = if gfx.caps.msaa == vk::SampleCountFlags::TYPE_1 {
+            SHADER_SRC.replace("texture_depth_multisampled_2d", "texture_depth_2d")
+        } else {
+            SHADER_SRC.to_owned()
+        };
+        let shader = kit_graphics::compile_wgsl(gfx, &source, "kit builtin")?;
         unsafe {
             let set0_layout = device.create_descriptor_set_layout(
                 &vk::DescriptorSetLayoutCreateInfo::default().bindings(&[vk::DescriptorSetLayoutBinding::default()
@@ -211,7 +222,15 @@ impl Renderer {
                     .stage_flags(vk::ShaderStageFlags::VERTEX)]),
                 None,
             )?;
-            let layouts = [set0_layout, set1_layout, grass_layout, grass_layout];
+            let water_layout = device.create_descriptor_set_layout(
+                &vk::DescriptorSetLayoutCreateInfo::default().bindings(&[vk::DescriptorSetLayoutBinding::default()
+                    .binding(0)
+                    .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
+                    .descriptor_count(1)
+                    .stage_flags(vk::ShaderStageFlags::FRAGMENT)]),
+                None,
+            )?;
+            let layouts = [set0_layout, set1_layout, water_layout, grass_layout];
             let push = [vk::PushConstantRange::default()
                 .stage_flags(vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT)
                 .size(std::mem::size_of::<DrawUniforms>() as u32)];
@@ -222,12 +241,12 @@ impl Renderer {
             let pool = device.create_descriptor_pool(
                 &vk::DescriptorPoolCreateInfo::default()
                     .flags(vk::DescriptorPoolCreateFlags::FREE_DESCRIPTOR_SET)
-                    .max_sets(MAX_TEXTURES * 2 + 1)
+                    .max_sets(MAX_TEXTURES * 2 + 4)
                     .pool_sizes(&[
                         vk::DescriptorPoolSize { ty: vk::DescriptorType::UNIFORM_BUFFER_DYNAMIC, descriptor_count: 1 },
                         vk::DescriptorPoolSize {
                             ty: vk::DescriptorType::SAMPLED_IMAGE,
-                            descriptor_count: MAX_TEXTURES,
+                            descriptor_count: MAX_TEXTURES + 3,
                         },
                         vk::DescriptorPoolSize { ty: vk::DescriptorType::SAMPLER, descriptor_count: MAX_TEXTURES },
                         vk::DescriptorPoolSize {
@@ -302,6 +321,7 @@ impl Renderer {
                 shader,
                 set0_layout,
                 set1_layout,
+                water_layout,
                 grass_layout,
                 layout,
                 pool,
@@ -397,6 +417,14 @@ impl Renderer {
                 gfx,
                 &PipelineDesc { cull: vk::CullModeFlags::NONE, ..base(c"vs_mesh", c"fs_mesh") },
             )?;
+            let shadow_mesh = kit_graphics::create_pipeline(
+                gfx,
+                &PipelineDesc {
+                    cull: vk::CullModeFlags::NONE,
+                    samples: vk::SampleCountFlags::TYPE_1,
+                    ..base(c"vs_mesh", c"fs_mesh")
+                },
+            )?;
             let mesh_instanced = kit_graphics::create_instanced_pipeline(
                 gfx,
                 &PipelineDesc { cull: vk::CullModeFlags::NONE, ..base(c"vs_instanced", c"fs_mesh") },
@@ -446,6 +474,20 @@ impl Renderer {
                     blend: Blend::Alpha,
                     ..base(c"vs_instanced", c"fs_mesh")
                 },
+                &self.shader,
+                &instance_layout(),
+            )?;
+            let water_desc = PipelineDesc {
+                vertex: None,
+                cull: vk::CullModeFlags::NONE,
+                depth_write: false,
+                blend: Blend::Alpha,
+                ..base(c"vs_water", c"fs_water")
+            };
+            let water = kit_graphics::create_pipeline(gfx, &water_desc)?;
+            let water_instanced = kit_graphics::create_instanced_pipeline(
+                gfx,
+                &PipelineDesc { vs_entry: c"vs_water_instanced", ..water_desc },
                 &self.shader,
                 &instance_layout(),
             )?;
@@ -520,6 +562,7 @@ impl Renderer {
                     terrain,
                     terrain_wire,
                     mesh,
+                    shadow_mesh,
                     mesh_blend,
                     mesh_instanced,
                     mesh_blend_instanced,
@@ -529,14 +572,26 @@ impl Renderer {
                     sprite,
                     grid,
                     backdrop,
+                    water,
+                    water_instanced,
                 },
             );
         }
         Ok(&self.pipelines[&format])
     }
 
-    fn ensure_attachments(&mut self, gfx: &Gfx, format: vk::Format, extent: vk::Extent2D) -> Result<usize> {
-        if let Some(i) = self.attachments.iter().position(|a| a.format == format && a.extent == extent) {
+    fn ensure_attachments(
+        &mut self,
+        gfx: &Gfx,
+        format: vk::Format,
+        extent: vk::Extent2D,
+        store_color: bool,
+    ) -> Result<usize> {
+        if let Some(i) = self
+            .attachments
+            .iter()
+            .position(|a| a.format == format && a.extent == extent && a.store_color == store_color)
+        {
             return Ok(i);
         }
         // Keep a few sizes (main view + previews); drop the oldest beyond that.
@@ -546,6 +601,7 @@ impl Renderer {
             if let Some(mut c) = old.color.take() {
                 c.destroy(gfx);
             }
+            unsafe { gfx.device.free_descriptor_sets(self.pool, &[old.water_depth_set])? };
             old.depth.destroy(gfx);
         }
         let color = if self.samples != vk::SampleCountFlags::TYPE_1 {
@@ -553,7 +609,12 @@ impl Renderer {
                 gfx,
                 extent,
                 format,
-                vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::TRANSIENT_ATTACHMENT,
+                vk::ImageUsageFlags::COLOR_ATTACHMENT
+                    | if store_color {
+                        vk::ImageUsageFlags::empty()
+                    } else {
+                        vk::ImageUsageFlags::TRANSIENT_ATTACHMENT
+                    },
                 self.samples,
                 "msaa color",
             )?)
@@ -569,7 +630,24 @@ impl Renderer {
             self.samples,
             "depth",
         )?;
-        self.attachments.push(Attachments { format, extent, color, depth });
+        let water_depth_set = unsafe {
+            let set = gfx.device.allocate_descriptor_sets(
+                &vk::DescriptorSetAllocateInfo::default().descriptor_pool(self.pool).set_layouts(&[self.water_layout]),
+            )?[0];
+            let info = [vk::DescriptorImageInfo::default()
+                .image_view(depth.view)
+                .image_layout(vk::ImageLayout::DEPTH_STENCIL_READ_ONLY_OPTIMAL)];
+            gfx.device.update_descriptor_sets(
+                &[vk::WriteDescriptorSet::default()
+                    .dst_set(set)
+                    .dst_binding(0)
+                    .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
+                    .image_info(&info)],
+                &[],
+            );
+            set
+        };
+        self.attachments.push(Attachments { format, extent, store_color, color, depth, water_depth_set });
         Ok(self.attachments.len() - 1)
     }
 
@@ -1109,7 +1187,6 @@ impl Renderer {
         world: &World,
         keep_depth: bool,
     ) -> Result<usize> {
-        let att_index = self.ensure_attachments(gfx, target.format, target.extent)?;
         self.pipelines_for(gfx, target.format)?;
         self.prepare_material_pipelines(gfx, target.format);
         self.prepare_terrain_grass_pipelines(gfx, world, target.format);
@@ -1117,6 +1194,8 @@ impl Renderer {
         let list = draw::draw_list(world, view, |asset| resources.as_ref().and_then(|r| self.imported(r, asset)));
         let (opaque, mut instances) = draw::batches(&list.opaque, true);
         let (mut blended, blended_instances) = draw::batches(&list.blended, false);
+        let has_water = blended.iter().any(|batch| batch.item.geometry == Geometry::Water);
+        let att_index = self.ensure_attachments(gfx, target.format, target.extent, has_water)?;
         let blended_offset = instances.len() as u32;
         for batch in &mut blended {
             batch.first_instance += blended_offset;
@@ -1198,9 +1277,18 @@ impl Renderer {
             .image_view(att.depth.view)
             .image_layout(vk::ImageLayout::DEPTH_ATTACHMENT_OPTIMAL)
             .load_op(vk::AttachmentLoadOp::CLEAR)
-            .store_op(if keep_depth { vk::AttachmentStoreOp::STORE } else { vk::AttachmentStoreOp::DONT_CARE })
+            .store_op(if keep_depth || has_water {
+                vk::AttachmentStoreOp::STORE
+            } else {
+                vk::AttachmentStoreOp::DONT_CARE
+            })
             .clear_value(vk::ClearValue { depth_stencil: vk::ClearDepthStencilValue { depth: 1.0, stencil: 0 } });
-        let colors = [color_att];
+        let first_color = if has_water {
+            color_att.store_op(vk::AttachmentStoreOp::STORE).resolve_mode(vk::ResolveModeFlags::NONE)
+        } else {
+            color_att
+        };
+        let colors = [first_color];
         let rendering = vk::RenderingInfo::default()
             .render_area(vk::Rect2D { offset: vk::Offset2D::default(), extent: target.extent })
             .layer_count(1)
@@ -1261,6 +1349,7 @@ impl Renderer {
                         self.imported_meshes.get(&path)?.as_ref().map(|m| &m.mesh)
                     }
                     Geometry::Deformed(e) => self.deformed.get(e).map(|(_, m, _)| m),
+                    Geometry::Water => None,
                 }
             };
             let pipeline_for = |pass: Pass| match pass {
@@ -1309,6 +1398,26 @@ impl Renderer {
             };
             let draw = |batch: &draw::DrawBatch, current: &mut Option<vk::Pipeline>| {
                 let item = &batch.item;
+                if item.geometry == Geometry::Water {
+                    const WATER_VERTICES: u32 = 48 * 48 * 6;
+                    let start = batch.first_instance as usize;
+                    if batch.instance_count > 1 {
+                        if let Some(buffer) = instance_buffer {
+                            device.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, p.water_instanced);
+                            device.cmd_bind_vertex_buffers(cmd, 1, &[buffer], &[0]);
+                            device.cmd_draw(cmd, WATER_VERTICES, batch.instance_count, 0, batch.first_instance);
+                            *current = Some(p.water_instanced);
+                            return;
+                        }
+                    }
+                    device.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, p.water);
+                    for uniforms in &instances[start..start + batch.instance_count as usize] {
+                        push(uniforms);
+                        device.cmd_draw(cmd, WATER_VERTICES, 1, 0, 0);
+                    }
+                    *current = Some(p.water);
+                    return;
+                }
                 let Some(mesh) = mesh_for(&item.geometry) else { return };
                 if batch.instance_count > 1 {
                     if let (Some(buffer), Some(pipeline)) = (instance_buffer, instanced_pipeline(item)) {
@@ -1423,6 +1532,57 @@ impl Renderer {
                 device.cmd_draw_indexed(cmd, plane_mesh.count, 1, 0, 0, 0);
             }
 
+            if has_water {
+                device.cmd_end_rendering(cmd);
+                let color_image = att.color.as_ref().map_or(target.image, |c| c.image);
+                gfx.image_barrier(
+                    cmd,
+                    color_image,
+                    vk::ImageAspectFlags::COLOR,
+                    vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL,
+                    vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL,
+                    (vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT, vk::AccessFlags::COLOR_ATTACHMENT_WRITE),
+                    (
+                        vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT,
+                        vk::AccessFlags::COLOR_ATTACHMENT_READ | vk::AccessFlags::COLOR_ATTACHMENT_WRITE,
+                    ),
+                );
+                gfx.image_barrier(
+                    cmd,
+                    att.depth.image,
+                    vk::ImageAspectFlags::DEPTH,
+                    vk::ImageLayout::DEPTH_ATTACHMENT_OPTIMAL,
+                    vk::ImageLayout::DEPTH_STENCIL_READ_ONLY_OPTIMAL,
+                    (
+                        vk::PipelineStageFlags::EARLY_FRAGMENT_TESTS | vk::PipelineStageFlags::LATE_FRAGMENT_TESTS,
+                        vk::AccessFlags::DEPTH_STENCIL_ATTACHMENT_WRITE,
+                    ),
+                    (
+                        vk::PipelineStageFlags::EARLY_FRAGMENT_TESTS | vk::PipelineStageFlags::FRAGMENT_SHADER,
+                        vk::AccessFlags::DEPTH_STENCIL_ATTACHMENT_READ | vk::AccessFlags::SHADER_READ,
+                    ),
+                );
+                let color = [color_att.load_op(vk::AttachmentLoadOp::LOAD)];
+                let depth = depth_att
+                    .image_layout(vk::ImageLayout::DEPTH_STENCIL_READ_ONLY_OPTIMAL)
+                    .load_op(vk::AttachmentLoadOp::LOAD)
+                    .store_op(if keep_depth { vk::AttachmentStoreOp::STORE } else { vk::AttachmentStoreOp::DONT_CARE });
+                let rendering = vk::RenderingInfo::default()
+                    .render_area(vk::Rect2D { offset: vk::Offset2D::default(), extent: target.extent })
+                    .layer_count(1)
+                    .color_attachments(&color)
+                    .depth_attachment(&depth);
+                device.cmd_begin_rendering(cmd, &rendering);
+                device.cmd_bind_descriptor_sets(
+                    cmd,
+                    vk::PipelineBindPoint::GRAPHICS,
+                    self.layout,
+                    2,
+                    &[att.water_depth_set],
+                    &[],
+                );
+            }
+
             // Sprites and translucent model parts, back to front.
             current = None;
             for batch in &blended {
@@ -1430,6 +1590,23 @@ impl Renderer {
             }
 
             device.cmd_end_rendering(cmd);
+            if has_water {
+                gfx.image_barrier(
+                    cmd,
+                    att.depth.image,
+                    vk::ImageAspectFlags::DEPTH,
+                    vk::ImageLayout::DEPTH_STENCIL_READ_ONLY_OPTIMAL,
+                    vk::ImageLayout::DEPTH_ATTACHMENT_OPTIMAL,
+                    (
+                        vk::PipelineStageFlags::FRAGMENT_SHADER | vk::PipelineStageFlags::LATE_FRAGMENT_TESTS,
+                        vk::AccessFlags::SHADER_READ | vk::AccessFlags::DEPTH_STENCIL_ATTACHMENT_READ,
+                    ),
+                    (
+                        vk::PipelineStageFlags::EARLY_FRAGMENT_TESTS | vk::PipelineStageFlags::LATE_FRAGMENT_TESTS,
+                        vk::AccessFlags::DEPTH_STENCIL_ATTACHMENT_READ,
+                    ),
+                );
+            }
         }
         Ok(att_index)
     }
@@ -1449,6 +1626,7 @@ impl Renderer {
                     Some(p.terrain),
                     p.terrain_wire,
                     Some(p.mesh),
+                    Some(p.shadow_mesh),
                     Some(p.mesh_blend),
                     Some(p.mesh_instanced),
                     Some(p.mesh_blend_instanced),
@@ -1458,6 +1636,8 @@ impl Renderer {
                     Some(p.sprite),
                     Some(p.grid),
                     Some(p.backdrop),
+                    Some(p.water),
+                    Some(p.water_instanced),
                 ]
                 .into_iter()
                 .flatten()
@@ -1507,6 +1687,7 @@ impl Renderer {
             gfx.device.destroy_pipeline_layout(self.layout, None);
             gfx.device.destroy_descriptor_set_layout(self.set0_layout, None);
             gfx.device.destroy_descriptor_set_layout(self.set1_layout, None);
+            gfx.device.destroy_descriptor_set_layout(self.water_layout, None);
             gfx.device.destroy_descriptor_set_layout(self.grass_layout, None);
             self.shader.destroy(gfx);
         }

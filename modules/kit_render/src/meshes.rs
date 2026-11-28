@@ -44,7 +44,27 @@ pub fn build(kind: MeshKind) -> MeshData {
         MeshKind::Quad => quad(),
         MeshKind::Cylinder => cylinder(32),
         MeshKind::Torus => torus(48, 20, 0.35, 0.15),
+        MeshKind::Pyramid => pyramid(),
     }
+}
+
+fn pyramid() -> MeshData {
+    let mut m = MeshData::default();
+    let a = Vec3::new(-0.5, -0.5, 0.5);
+    let b = Vec3::new(0.5, -0.5, 0.5);
+    let c = Vec3::new(0.5, -0.5, -0.5);
+    let d = Vec3::new(-0.5, -0.5, -0.5);
+    let top = Vec3::new(0.0, 0.5, 0.0);
+    m.quad([d, c, b, a], Vec3::NEG_Y);
+    for (left, right) in [(a, b), (b, c), (c, d), (d, a)] {
+        let normal = (right - left).cross(top - left).normalize();
+        let base = m.vertices.len() as u32;
+        m.vert(left, normal, Vec2::new(0.0, 1.0));
+        m.vert(right, normal, Vec2::new(1.0, 1.0));
+        m.vert(top, normal, Vec2::new(0.5, 0.0));
+        m.indices.extend_from_slice(&[base, base + 1, base + 2]);
+    }
+    m
 }
 
 fn cube() -> MeshData {
@@ -170,6 +190,19 @@ fn torus(segments: u32, sides: u32, major: f32, minor: f32) -> MeshData {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pyramid_has_square_base_and_four_triangular_sides() {
+        let m = build(MeshKind::Pyramid);
+        assert_eq!(m.indices.len(), 18);
+        let positions: Vec<Vec3> = m.vertices.iter().map(|v| Vec3::from(v.pos)).collect();
+        assert!(positions.contains(&Vec3::new(0.0, 0.5, 0.0)));
+        for x in [-0.5, 0.5] {
+            for z in [-0.5, 0.5] {
+                assert!(positions.contains(&Vec3::new(x, -0.5, z)));
+            }
+        }
+    }
 
     /// Every triangle's winding should agree with its vertex normals (CCW front faces).
     #[test]

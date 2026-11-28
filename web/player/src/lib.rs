@@ -30,7 +30,7 @@ pub mod op {
     pub const FREE_GEOMETRY: u32 = 2;
     /// id, width, height, mip count, then each mip's RGBA8 bytes (padded to 4).
     pub const TEXTURE: u32 = 3;
-    /// clear color (4 floats, linear), frame uniforms (32 floats).
+    /// clear color (4 floats, linear), frame uniforms (48 floats).
     pub const FRAME: u32 = 5;
     /// pass (0 opaque, 1 blended, 2 sprite, 3 terrain), geometry, first, count, texture, uniforms (32 floats).
     pub const DRAW: u32 = 6;
@@ -58,7 +58,9 @@ const PASS_TERRAIN: u32 = 3;
 /// The built-in shaders adapted for WebGPU: per-draw data comes from a
 /// uniform buffer (WebGPU has no push constants).
 pub fn web_shader() -> String {
-    kit_render::SHADER_SRC.replace("var<immediate> pc: Push;", "@group(2) @binding(0) var<uniform> pc: Push;")
+    kit_render::SHADER_SRC
+        .replace("var<immediate> pc: Push;", "@group(2) @binding(0) var<uniform> pc: Push;")
+        .replace("@group(2) @binding(0) var shore_depth", "@group(3) @binding(1) var shore_depth")
 }
 
 /// The running game and what the page has already been sent.
@@ -288,6 +290,7 @@ impl WebPlayer {
             Geometry::Builtin(kind) => self.builtin.get(kind).copied(),
             Geometry::Imported(asset) => self.imported.get(asset)?.as_ref().map(|(id, _)| *id),
             Geometry::Deformed(e) => self.deformed.get(e).map(|(_, id, _)| *id),
+            Geometry::Water => None,
         }
     }
 
@@ -680,7 +683,7 @@ mod tests {
                     }
                     size
                 }
-                op::FRAME => 4 * (4 + 32),
+                op::FRAME => 4 * (4 + 48),
                 op::POST => {
                     let mut j = i;
                     let n = word(j) as usize;

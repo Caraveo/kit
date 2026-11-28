@@ -11,8 +11,10 @@
 
 mod grass;
 mod grass_surface;
+mod water;
 pub mod winit_input;
 pub use grass::reset as reset_grass;
+pub use water::reset as reset_water;
 
 use anyhow::{Context, Result};
 use kit_core::{App, Stage};
@@ -55,6 +57,7 @@ pub fn add_default_modules(app: &mut App, project_root: std::path::PathBuf, conf
         .add_module(kit_input::InputModule)
         .add_module(kit_gamesys::GameSysModule)
         .add_module(grass::GrassModule)
+        .add_module(water::WaterModule)
         .add_module(kit_script::ScriptModule)
         .add_module(kit_xui::XuiModule)
         .add_module(kit_path::PathModule)

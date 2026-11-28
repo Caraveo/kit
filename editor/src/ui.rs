@@ -94,6 +94,8 @@ pub struct UiState {
     pub circuits: crate::circuit_manager::CircuitManager,
     pub circuit_settings: crate::circuit_ui::SettingsWindow,
     pub brush: crate::terrain_tools::Brush,
+    stitch_placing: bool,
+    viewport_menu_pos: Option<egui::Pos2>,
     pub gizmo: crate::move_gizmo::MoveGizmo,
     pub export: crate::export_wizard::ExportWizard,
     pub diagram: crate::diagram_view::DiagramView,
@@ -480,6 +482,8 @@ impl UiState {
             circuits: Default::default(),
             circuit_settings: Default::default(),
             brush: Default::default(),
+            stitch_placing: false,
+            viewport_menu_pos: None,
             gizmo: Default::default(),
             export: Default::default(),
             diagram: Default::default(),
@@ -3940,6 +3944,7 @@ fn terrain_section(ui: &mut Ui, ed: &mut Editor, e: Entity) {
     let mut sculpt = ed.settings.sculpt;
     let mut radius = ed.settings.brush_radius;
     let mut strength = ed.settings.brush_strength;
+    let linked = crate::stitched_terrain::linked(ed.world(), e);
     let keep = section(ui, "terrain", "Terrain", "⛰", true, |ui| {
         ui.label(RichText::new("SCULPT").size(10.0).color(MUTED()));
         ui.horizontal_wrapped(|ui| {
@@ -3981,19 +3986,24 @@ fn terrain_section(ui: &mut Ui, ed: &mut Editor, e: Entity) {
         }
         ui.add_space(4.0);
         ui.label(RichText::new("SHAPE").size(10.0).color(MUTED()));
-        ui.horizontal(|ui| {
-            label(ui, "Size");
-            ui.add(egui::DragValue::new(&mut t.size).speed(0.25).range(1.0..=4096.0).suffix(" u"));
-            let mut res = t.resolution;
-            egui::ComboBox::from_id_salt("terrain_res").selected_text(format!("{res} × {res}")).show_ui(ui, |ui| {
-                for r in TERRAIN_RESOLUTIONS {
-                    ui.selectable_value(&mut res, r, format!("{r} × {r}"));
+        ui.add_enabled_ui(!linked, |ui| {
+            ui.horizontal(|ui| {
+                label(ui, "Size");
+                ui.add(egui::DragValue::new(&mut t.size).speed(0.25).range(1.0..=4096.0).suffix(" u"));
+                let mut res = t.resolution;
+                egui::ComboBox::from_id_salt("terrain_res").selected_text(format!("{res} × {res}")).show_ui(ui, |ui| {
+                    for r in TERRAIN_RESOLUTIONS {
+                        ui.selectable_value(&mut res, r, format!("{r} × {r}"));
+                    }
+                });
+                if res != t.resolution {
+                    t.resample(res);
                 }
             });
-            if res != t.resolution {
-                t.resample(res);
-            }
         });
+        if linked {
+            ui.label(RichText::new("Stitched tiles share size and resolution.").size(11.0).color(MUTED()));
+        }
         ui.horizontal(|ui| {
             label(ui, "Generate");
             ui.add(egui::DragValue::new(&mut seed).prefix("seed "));
@@ -4039,8 +4049,13 @@ fn terrain_section(ui: &mut Ui, ed: &mut Editor, e: Entity) {
     if !keep {
         ed.app.world.remove::<Terrain>(e);
         ed.settings.sculpt = None;
-    } else if ed.world().get::<Terrain>(e).is_some_and(|cur| *cur != t) {
+    } else if let Some(heights_changed) =
+        ed.world().get::<Terrain>(e).and_then(|cur| (*cur != t).then(|| cur.heights != t.heights))
+    {
         ed.app.world.insert(e, t);
+        if linked && heights_changed {
+            crate::stitched_terrain::sync_after_change(&mut ed.app.world, e);
+        }
     }
 }
 
@@ -4577,6 +4592,7 @@ fn viewport(ui: &mut Ui, ed: &mut Editor, st: &mut UiState) {
     st.viewport_px = [(rect.width() * ppp).round().max(1.0) as u32, (rect.height() * ppp).round().max(1.0) as u32];
 
     if st.interface.is_some() && !ed.playing {
+        st.stitch_placing = false;
         interface_viewport(ui, ed, st, rect);
         return;
     }
@@ -4614,6 +4630,7 @@ fn viewport(ui: &mut Ui, ed: &mut Editor, st: &mut UiState) {
 
     // Game View while editing: what the game's camera sees, read-only.
     if !ed.playing && ed.settings.game_camera {
+        st.stitch_placing = false;
         let note = if kit::gamesys::active_camera(ed.world()).is_some() {
             "What the game camera sees. Edit in Scene View."
         } else {
@@ -4630,7 +4647,7 @@ fn viewport(ui: &mut Ui, ed: &mut Editor, st: &mut UiState) {
     }
 
     // Camera controls.
-    let gestures = &ed.controls.gestures;
+    let gestures = ed.controls.gestures.clone();
     let select_button = gestures.select.egui();
     let pan_button = gestures.pan.egui();
     let alternate_pan = gestures.alternate_pan.egui();
@@ -4640,6 +4657,84 @@ fn viewport(ui: &mut Ui, ed: &mut Editor, st: &mut UiState) {
     let using_game_cam = ed.settings.game_camera;
     let aspect = rect.width() / rect.height().max(1.0);
     let editor_view = ed.camera.view(aspect);
+    if ed.playing || using_game_cam {
+        st.stitch_placing = false;
+    }
+    if st.stitch_placing && ui.input(|i| i.key_pressed(Key::Escape)) {
+        st.stitch_placing = false;
+    }
+    if !ed.playing && !using_game_cam && !st.stitch_placing {
+        if resp.clicked_by(egui::PointerButton::Secondary) {
+            st.viewport_menu_pos = resp.interact_pointer_pos();
+        }
+        resp.context_menu(|ui| {
+            for preset in Preset::MENU {
+                let button = ui.button(format!("Add {}", preset.label()));
+                if preset == Preset::Mesh(kit::gamesys::MeshKind::Plane) {
+                    mark(ui, "viewport_add_plane", button.rect);
+                }
+                if preset == Preset::Mesh(kit::gamesys::MeshKind::Pyramid) {
+                    mark(ui, "viewport_add_pyramid", button.rect);
+                }
+                if button.clicked() {
+                    let e = ed.spawn(preset, None);
+                    if let Some(pos) = st.viewport_menu_pos {
+                        let mut point = viewport_point(ed, st, pos);
+                        if !ed.camera.two_d
+                            && matches!(preset, Preset::Terrain | Preset::Mesh(kit::gamesys::MeshKind::Plane))
+                        {
+                            point.y -= 0.5;
+                        }
+                        if let Some(mut transform) = ed.app.world.get_mut::<kit::scene::Transform>(e) {
+                            transform.translation = point;
+                        }
+                        kit::scene::propagate_transforms(&mut ed.app.world);
+                    }
+                    ui.close();
+                }
+            }
+            let button = ui.button("Add Stitched Terrain");
+            mark(ui, "viewport_add_stitched_terrain", button.rect);
+            if button.clicked() {
+                st.stitch_placing = true;
+                ed.settings.sculpt = None;
+                ed.settings.canvas = false;
+                ui.close();
+            }
+        });
+    }
+    let placing = st.stitch_placing;
+    let placement = if placing {
+        resp.hover_pos().and_then(|pos| {
+            crate::stitched_terrain::preview(ed.world(), &crate::canvas::screen_ray(&editor_view, rect, pos))
+        })
+    } else {
+        None
+    };
+    if st.stitch_placing {
+        let hint = if placement.is_some() {
+            "Click to place stitched terrain · Esc cancels"
+        } else {
+            "Move near a free compatible terrain edge · Esc cancels"
+        };
+        painter.text(
+            rect.center_top() + Vec2::new(0.0, 20.0),
+            Align2::CENTER_TOP,
+            hint,
+            egui::FontId::proportional(13.0),
+            ACCENT_HOVER(),
+        );
+        if let Some(ghost) = &placement {
+            crate::stitched_terrain::draw_preview(&painter, rect, &editor_view, ghost);
+            mark(ui, "stitched_terrain_ghost", rect);
+        }
+        if resp.clicked_by(egui::PointerButton::Primary) {
+            if let Some(ghost) = &placement {
+                crate::stitched_terrain::place(ed, ghost.clone());
+                st.stitch_placing = false;
+            }
+        }
+    }
     if resp.hovered() && !using_game_cam && gestures.scroll_zoom {
         let direction = if gestures.invert_scroll { -1.0 } else { 1.0 };
         let scroll = ui.ctx().input(|i| i.smooth_scroll_delta.y) * direction;
@@ -4656,10 +4751,12 @@ fn viewport(ui: &mut Ui, ed: &mut Editor, st: &mut UiState) {
     } else {
         None
     };
-    let moving =
-        !using_game_cam && crate::move_gizmo::handle_input(&mut st.gizmo, &resp, ui, ed, rect, &editor_view, pose_rig);
+    let moving = !using_game_cam
+        && !st.stitch_placing
+        && crate::move_gizmo::handle_input(&mut st.gizmo, &resp, ui, ed, rect, &editor_view, pose_rig);
     // Terrain sculpting: left-drag on a selected terrain; right-drag orbits.
-    let sculpting_mode = ed.settings.sculpt.is_some()
+    let sculpting_mode = !st.stitch_placing
+        && ed.settings.sculpt.is_some()
         && !ed.playing
         && ed.selected.is_some_and(|e| ed.world().has::<kit::gamesys::Terrain>(e));
     let sculpted =
@@ -4689,7 +4786,7 @@ fn viewport(ui: &mut Ui, ed: &mut Editor, st: &mut UiState) {
             ed.camera.pan(d, rect.height());
         }
     }
-    if resp.clicked_by(select_button) && !sculpting_mode && !moving {
+    if resp.clicked_by(select_button) && !sculpting_mode && !moving && !placing {
         if ed.playing {
             st.viewport_focused = true;
         } else if let Some(pos) = resp.interact_pointer_pos() {
@@ -4703,7 +4800,7 @@ fn viewport(ui: &mut Ui, ed: &mut Editor, st: &mut UiState) {
                 .or_else(|| ed.settings.rig.then(|| crate::rigg_mode::target(ed)).flatten());
         }
     }
-    if resp.double_clicked_by(select_button) && !ed.playing && ed.selected.is_some() {
+    if resp.double_clicked_by(select_button) && !ed.playing && !st.stitch_placing && ed.selected.is_some() {
         ed.frame_selected();
     }
     // A sound dragged from Assets: show where it lands, place it on release.

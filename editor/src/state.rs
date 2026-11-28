@@ -55,10 +55,11 @@ pub enum Preset {
 }
 
 impl Preset {
-    pub const MENU: [Preset; 13] = [
+    pub const MENU: [Preset; 14] = [
         Preset::Empty,
         Preset::Mesh(MeshKind::Cube),
         Preset::Mesh(MeshKind::Sphere),
+        Preset::Mesh(MeshKind::Pyramid),
         Preset::Mesh(MeshKind::Plane),
         Preset::Mesh(MeshKind::Cylinder),
         Preset::Mesh(MeshKind::Torus),
@@ -667,6 +668,7 @@ impl Editor {
     fn replace_scene(&mut self, scene: &SceneFile) -> Result<Vec<Entity>> {
         kit::script::stop_scripts(&mut self.app.world);
         kit::engine::reset_grass(&mut self.app.world);
+        kit::engine::reset_water(&mut self.app.world);
         kit::collider::reset(&mut self.app.world);
         kit::path::reset(&mut self.app.world);
         self.app.world.clear_entities();
