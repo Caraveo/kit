@@ -42,6 +42,11 @@ pub struct Capabilities {
     pub ray_tracing: bool,
     /// Required alignment for acceleration-structure scratch addresses.
     pub ray_tracing_scratch_alignment: u64,
+    /// RT shader-group handle and SBT alignment properties.
+    pub ray_tracing_shader_group_handle_size: u32,
+    pub ray_tracing_shader_group_handle_alignment: u32,
+    pub ray_tracing_shader_group_base_alignment: u32,
+    pub ray_tracing_max_recursion_depth: u32,
 }
 
 /// The Vulkan context shared by everything that renders.
@@ -262,13 +267,24 @@ impl Gfx {
             && rt_features.ray_tracing_pipeline == vk::TRUE
             && as_features.acceleration_structure == vk::TRUE
             && bda_features.buffer_device_address == vk::TRUE;
-        let ray_tracing_scratch_alignment = if ray_tracing {
+        let (ray_tracing_scratch_alignment, ray_tracing_shader_group_handle_size,
+            ray_tracing_shader_group_handle_alignment, ray_tracing_shader_group_base_alignment,
+            ray_tracing_max_recursion_depth) = if ray_tracing {
             let mut rt_properties = vk::PhysicalDeviceAccelerationStructurePropertiesKHR::default();
-            let mut properties2 = vk::PhysicalDeviceProperties2::default().push_next(&mut rt_properties);
+            let mut pipeline_properties = vk::PhysicalDeviceRayTracingPipelinePropertiesKHR::default();
+            let mut properties2 = vk::PhysicalDeviceProperties2::default()
+                .push_next(&mut rt_properties)
+                .push_next(&mut pipeline_properties);
             unsafe { instance.get_physical_device_properties2(physical, &mut properties2) };
-            u64::from(rt_properties.min_acceleration_structure_scratch_offset_alignment).max(1)
+            (
+                u64::from(rt_properties.min_acceleration_structure_scratch_offset_alignment).max(1),
+                pipeline_properties.shader_group_handle_size,
+                pipeline_properties.shader_group_handle_alignment.max(1),
+                pipeline_properties.shader_group_base_alignment.max(1),
+                pipeline_properties.max_ray_recursion_depth,
+            )
         } else {
-            1
+            (1, 0, 1, 1, 0)
         };
         if ray_tracing {
             device_ext.extend_from_slice(&[
@@ -347,6 +363,10 @@ impl Gfx {
                 msaa,
                 ray_tracing,
                 ray_tracing_scratch_alignment,
+                ray_tracing_shader_group_handle_size,
+                ray_tracing_shader_group_handle_alignment,
+                ray_tracing_shader_group_base_alignment,
+                ray_tracing_max_recursion_depth,
             },
             device_name,
             api_version: props.api_version,

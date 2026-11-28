@@ -107,6 +107,203 @@ pub struct TopLevel {
     address: vk::DeviceAddress,
 }
 
+/// A Vulkan ray-tracing pipeline with one raygen, miss, and closest-hit
+/// shader group. Shader modules are supplied as caller-provided SPIR-V because the
+/// current WGSL/Naga path does not expose ray-tracing shader stages.
+pub struct Pipeline {
+    loader: ash::khr::ray_tracing_pipeline::Device,
+    device: ash::Device,
+    pipeline: vk::Pipeline,
+    layout: vk::PipelineLayout,
+    shader_modules: Vec<vk::ShaderModule>,
+    sbt: Buffer,
+    raygen: vk::StridedDeviceAddressRegionKHR,
+    miss: vk::StridedDeviceAddressRegionKHR,
+    hit: vk::StridedDeviceAddressRegionKHR,
+}
+
+impl Pipeline {
+    pub fn from_spirv(
+        gfx: &Gfx,
+        descriptor_set_layouts: &[vk::DescriptorSetLayout],
+        raygen_spirv: &[u32],
+        miss_spirv: &[u32],
+        closest_hit_spirv: &[u32],
+    ) -> Result<Self> {
+        if !gfx.caps.ray_tracing {
+            bail!("ray-tracing extensions and features are unavailable")
+        }
+        if gfx.caps.ray_tracing_max_recursion_depth == 0
+            || gfx.caps.ray_tracing_shader_group_handle_size == 0
+        {
+            bail!("ray-tracing pipeline properties are unavailable")
+        }
+        for (name, code) in [
+            ("raygen", raygen_spirv),
+            ("miss", miss_spirv),
+            ("closest-hit", closest_hit_spirv),
+        ] {
+            if code.is_empty() || code[0] != 0x0723_0203 {
+                bail!("{name} shader is not SPIR-V")
+            }
+        }
+        let device = gfx.device.clone();
+        let mut shader_modules = Vec::with_capacity(3);
+        for code in [raygen_spirv, miss_spirv, closest_hit_spirv] {
+            shader_modules.push(unsafe {
+                device.create_shader_module(&vk::ShaderModuleCreateInfo::default().code(code), None)?
+            });
+        }
+        let layout = unsafe {
+            device.create_pipeline_layout(
+                &vk::PipelineLayoutCreateInfo::default().set_layouts(descriptor_set_layouts),
+                None,
+            )?
+        };
+        let entry = c"main";
+        let stages = [
+            vk::PipelineShaderStageCreateInfo::default()
+                .stage(vk::ShaderStageFlags::RAYGEN_KHR)
+                .module(shader_modules[0])
+                .name(entry),
+            vk::PipelineShaderStageCreateInfo::default()
+                .stage(vk::ShaderStageFlags::MISS_KHR)
+                .module(shader_modules[1])
+                .name(entry),
+            vk::PipelineShaderStageCreateInfo::default()
+                .stage(vk::ShaderStageFlags::CLOSEST_HIT_KHR)
+                .module(shader_modules[2])
+                .name(entry),
+        ];
+        let groups = [
+            vk::RayTracingShaderGroupCreateInfoKHR::default()
+                .ty(vk::RayTracingShaderGroupTypeKHR::GENERAL)
+                .general_shader(0)
+                .closest_hit_shader(vk::SHADER_UNUSED_KHR)
+                .any_hit_shader(vk::SHADER_UNUSED_KHR)
+                .intersection_shader(vk::SHADER_UNUSED_KHR),
+            vk::RayTracingShaderGroupCreateInfoKHR::default()
+                .ty(vk::RayTracingShaderGroupTypeKHR::GENERAL)
+                .general_shader(1)
+                .closest_hit_shader(vk::SHADER_UNUSED_KHR)
+                .any_hit_shader(vk::SHADER_UNUSED_KHR)
+                .intersection_shader(vk::SHADER_UNUSED_KHR),
+            vk::RayTracingShaderGroupCreateInfoKHR::default()
+                .ty(vk::RayTracingShaderGroupTypeKHR::TRIANGLES_HIT_GROUP)
+                .general_shader(vk::SHADER_UNUSED_KHR)
+                .closest_hit_shader(2)
+                .any_hit_shader(vk::SHADER_UNUSED_KHR)
+                .intersection_shader(vk::SHADER_UNUSED_KHR),
+        ];
+        let loader = ash::khr::ray_tracing_pipeline::Device::new(&gfx.instance, &gfx.device);
+        let create = vk::RayTracingPipelineCreateInfoKHR::default()
+            .stages(&stages)
+            .groups(&groups)
+            .max_pipeline_ray_recursion_depth(1.min(gfx.caps.ray_tracing_max_recursion_depth))
+            .layout(layout);
+        let pipeline = match unsafe {
+            loader.create_ray_tracing_pipelines(vk::DeferredOperationKHR::null(), vk::PipelineCache::null(), &[create], None)
+        } {
+            Ok(mut pipelines) => pipelines.pop().expect("one RT pipeline was requested"),
+            Err((_, error)) => {
+                unsafe {
+                    device.destroy_pipeline_layout(layout, None);
+                    for module in shader_modules {
+                        device.destroy_shader_module(module, None);
+                    }
+                }
+                return Err(anyhow::anyhow!("creating ray-tracing pipeline: {error}"));
+            }
+        };
+
+        let handle_size = gfx.caps.ray_tracing_shader_group_handle_size as u64;
+        let handle_alignment = gfx.caps.ray_tracing_shader_group_handle_alignment as u64;
+        let base_alignment = gfx.caps.ray_tracing_shader_group_base_alignment as u64;
+        let stride = aligned_size(handle_size, handle_alignment);
+        let miss_offset = aligned_size(stride, base_alignment);
+        let hit_offset = aligned_size(miss_offset + stride, base_alignment);
+        let sbt_size = hit_offset + stride;
+        let handles = unsafe { loader.get_ray_tracing_shader_group_handles(pipeline, 0, 3, (handle_size * 3) as usize)? };
+        let mut sbt = Buffer::new(
+            gfx,
+            sbt_size,
+            vk::BufferUsageFlags::SHADER_BINDING_TABLE_KHR | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS,
+            MemoryLocation::CpuToGpu,
+            "ray shader binding table",
+        )?;
+        for (index, offset) in [0, miss_offset, hit_offset].into_iter().enumerate() {
+            sbt.write_bytes(offset as usize, &handles[index * handle_size as usize..(index + 1) * handle_size as usize]);
+        }
+        let sbt_address = sbt.device_address(gfx);
+        if sbt_address % base_alignment != 0 {
+            unsafe {
+                device.destroy_pipeline(pipeline, None);
+                device.destroy_pipeline_layout(layout, None);
+                for module in shader_modules.drain(..) {
+                    device.destroy_shader_module(module, None);
+                }
+            }
+            sbt.destroy(gfx);
+            bail!("ray SBT allocation is not base-aligned")
+        }
+        Ok(Self {
+            loader,
+            device,
+            pipeline,
+            layout,
+            shader_modules,
+            sbt,
+            raygen: vk::StridedDeviceAddressRegionKHR { device_address: sbt_address, stride, size: stride },
+            miss: vk::StridedDeviceAddressRegionKHR {
+                device_address: sbt_address + miss_offset,
+                stride,
+                size: stride,
+            },
+            hit: vk::StridedDeviceAddressRegionKHR {
+                device_address: sbt_address + hit_offset,
+                stride,
+                size: stride,
+            },
+        })
+    }
+
+    /// Record a ray dispatch. Descriptor set contents are shader-defined and
+    /// must include a TLAS binding when the supplied shaders use one.
+    pub fn dispatch(
+        &self,
+        cmd: vk::CommandBuffer,
+        descriptor_sets: &[vk::DescriptorSet],
+        width: u32,
+        height: u32,
+    ) {
+        unsafe {
+            self.device.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::RAY_TRACING_KHR, self.pipeline);
+            self.device.cmd_bind_descriptor_sets(
+                cmd,
+                vk::PipelineBindPoint::RAY_TRACING_KHR,
+                self.layout,
+                0,
+                descriptor_sets,
+                &[],
+            );
+            self.loader.cmd_trace_rays(cmd, &self.raygen, &self.miss, &self.hit, &Default::default(), width, height, 1);
+        }
+    }
+
+    pub fn destroy(&mut self, gfx: &Gfx) {
+        self.sbt.destroy(gfx);
+        unsafe {
+            self.device.destroy_pipeline(self.pipeline, None);
+            self.device.destroy_pipeline_layout(self.layout, None);
+            for module in self.shader_modules.drain(..) {
+                self.device.destroy_shader_module(module, None);
+            }
+        }
+        self.pipeline = vk::Pipeline::null();
+        self.layout = vk::PipelineLayout::null();
+    }
+}
+
 impl TopLevel {
     pub fn handle(&self) -> vk::AccelerationStructureKHR {
         self.handle
