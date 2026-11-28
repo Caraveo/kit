@@ -1,0 +1,11 @@
+[package]
+name = "kit_ray"
+description = "Kit module: Vulkan ray-tracing capability and scene interfaces."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+kit_graphics.workspace = true
+anyhow.workspace = true
+

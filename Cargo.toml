@@ -16,6 +16,7 @@ kit_resource = { path = "modules/kit_resource" }
 kit_graphics = { path = "modules/kit_graphics" }
 kit_gamesys = { path = "modules/kit_gamesys" }
 kit_render = { path = "modules/kit_render" }
+kit_ray = { path = "modules/kit_ray" }
 kit_x = { path = "modules/kit_x" }
 kit_script = { path = "modules/kit_script" }
 kit_engine = { path = "modules/kit_engine" }

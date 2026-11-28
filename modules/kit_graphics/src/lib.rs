@@ -37,6 +37,9 @@ pub struct Capabilities {
     pub wireframe: bool,
     /// MSAA sample count used for scene rendering.
     pub msaa: vk::SampleCountFlags,
+    /// `VK_KHR_acceleration_structure` and `VK_KHR_ray_tracing_pipeline`,
+    /// including the required device features, are available and enabled.
+    pub ray_tracing: bool,
 }
 
 /// The Vulkan context shared by everything that renders.
@@ -242,19 +245,51 @@ impl Gfx {
             device_ext.push(khr::portability_subset::NAME.as_ptr());
         }
 
+        let ray_tracing_extensions = has_ext(&dev_exts, khr::acceleration_structure::NAME)
+            && has_ext(&dev_exts, khr::ray_tracing_pipeline::NAME)
+            && has_ext(&dev_exts, khr::deferred_host_operations::NAME);
+        let mut rt_features = vk::PhysicalDeviceRayTracingPipelineFeaturesKHR::default();
+        let mut as_features = vk::PhysicalDeviceAccelerationStructureFeaturesKHR::default();
+        let mut bda_features = vk::PhysicalDeviceBufferDeviceAddressFeatures::default();
+        let mut supported2 = vk::PhysicalDeviceFeatures2::default()
+            .push_next(&mut rt_features)
+            .push_next(&mut as_features)
+            .push_next(&mut bda_features);
+        unsafe { instance.get_physical_device_features2(physical, &mut supported2) };
+        let ray_tracing = ray_tracing_extensions
+            && rt_features.ray_tracing_pipeline == vk::TRUE
+            && as_features.acceleration_structure == vk::TRUE
+            && bda_features.buffer_device_address == vk::TRUE;
+        if ray_tracing {
+            device_ext.extend_from_slice(&[
+                khr::acceleration_structure::NAME.as_ptr(),
+                khr::ray_tracing_pipeline::NAME.as_ptr(),
+                khr::deferred_host_operations::NAME.as_ptr(),
+            ]);
+        }
+
         let supported = unsafe { instance.get_physical_device_features(physical) };
         let features = vk::PhysicalDeviceFeatures::default()
             .fill_mode_non_solid(supported.fill_mode_non_solid == vk::TRUE)
             .sampler_anisotropy(supported.sampler_anisotropy == vk::TRUE);
         let mut v13 = vk::PhysicalDeviceVulkan13Features::default().dynamic_rendering(true);
+        let mut enabled_rt = vk::PhysicalDeviceRayTracingPipelineFeaturesKHR::default()
+            .ray_tracing_pipeline(ray_tracing);
+        let mut enabled_as = vk::PhysicalDeviceAccelerationStructureFeaturesKHR::default()
+            .acceleration_structure(ray_tracing);
+        let mut enabled_bda = vk::PhysicalDeviceBufferDeviceAddressFeatures::default()
+            .buffer_device_address(ray_tracing);
         let priorities = [1.0f32];
         let queue_info =
             [vk::DeviceQueueCreateInfo::default().queue_family_index(queue_family).queue_priorities(&priorities)];
-        let device_info = vk::DeviceCreateInfo::default()
+        let mut device_info = vk::DeviceCreateInfo::default()
             .queue_create_infos(&queue_info)
             .enabled_extension_names(&device_ext)
             .enabled_features(&features)
             .push_next(&mut v13);
+        if ray_tracing {
+            device_info = device_info.push_next(&mut enabled_bda).push_next(&mut enabled_as).push_next(&mut enabled_rt);
+        }
         let device =
             unsafe { instance.create_device(physical, &device_info, None) }.context("creating Vulkan device")?;
         let queue = unsafe { device.get_device_queue(queue_family, 0) };
@@ -297,7 +332,11 @@ impl Gfx {
             queue_family,
             allocator: ManuallyDrop::new(Arc::new(Mutex::new(allocator))),
             upload_pool,
-            caps: Capabilities { wireframe: supported.fill_mode_non_solid == vk::TRUE, msaa },
+            caps: Capabilities {
+                wireframe: supported.fill_mode_non_solid == vk::TRUE,
+                msaa,
+                ray_tracing,
+            },
             device_name,
             api_version: props.api_version,
         })
