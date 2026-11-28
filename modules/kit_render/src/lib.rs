@@ -54,6 +54,36 @@ pub struct Water {
     pub shore_color: [f32; 3],
 }
 
+/// GPU-ready description of the optional Sky Circuit background.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SkyFrame {
+    pub enabled: bool,
+    pub top: Vec3,
+    pub horizon: Vec3,
+    pub bottom: Vec3,
+    pub sun_direction: Vec3,
+    pub sun_color: Vec3,
+    pub stars: f32,
+    pub intensity: f32,
+    pub mode: u32,
+}
+
+impl Default for SkyFrame {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            top: Vec3::new(0.08, 0.16, 0.35),
+            horizon: Vec3::new(0.55, 0.70, 0.95),
+            bottom: Vec3::new(0.03, 0.04, 0.08),
+            sun_direction: Vec3::new(0.3, 0.8, 0.2),
+            sun_color: Vec3::ONE,
+            stars: 0.0,
+            intensity: 1.0,
+            mode: 0,
+        }
+    }
+}
+
 pub fn terrain_grass_grid(terrain: &Terrain, transform: Mat4, spacing: f32) -> Option<(u32, u32)> {
     if !terrain.size.is_finite()
         || terrain.size <= 0.0

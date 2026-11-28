@@ -9,9 +9,11 @@ use kit_gamesys::{ExtraData, FieldValue, MeshKind, Model, Script, Terrain};
 use kit_resource::Resources;
 use kit_scene::{GlobalTransform, Transform};
 
-const FIELD_SCRIPT: &str = "circuits/kit.shader/grass/GrassField.x";
+const FIELD_SCRIPT: &str = "circuits/kit.shader/grass/GrassField.kx";
+const LEGACY_FIELD_SCRIPT: &str = "circuits/kit.shader/grass/GrassField.x";
+const LEGACY_WIND: &str = "circuits/kit.shader/grass/GrassWind.x";
 const CLUMP: &str = "circuits/kit.shader/grass/GrassClump.kfab";
-const WIND: &str = "circuits/kit.shader/grass/GrassWind.x";
+const WIND: &str = "circuits/kit.shader/grass/GrassWind.kx";
 const SHADER: &str = "circuits/kit.shader/grass/grass.spv";
 
 #[derive(Clone, Copy, PartialEq)]
@@ -31,8 +33,8 @@ impl Settings {
         Some(Self { rows: count("rows"), columns: count("columns"), spacing, length })
     }
 
-    fn script(self) -> Script {
-        let mut script = Script::new(FIELD_SCRIPT);
+    fn script(self, path: &str) -> Script {
+        let mut script = Script::new(path);
         script.values.insert("Rows".into(), FieldValue::Int(self.rows));
         script.values.insert("Columns".into(), FieldValue::Int(self.columns));
         script.values.insert("Spacing".into(), FieldValue::Float(self.spacing));
@@ -134,7 +136,11 @@ pub(crate) fn shader_circuit_enabled(res: &Resources) -> bool {
 }
 
 fn enabled(res: &Resources) -> bool {
-    shader_circuit_enabled(res) && [FIELD_SCRIPT, CLUMP, WIND, SHADER].iter().all(|path| res.exists(path))
+    shader_circuit_enabled(res)
+        && res.exists(CLUMP)
+        && res.exists(SHADER)
+        && (res.exists(FIELD_SCRIPT) || res.exists(LEGACY_FIELD_SCRIPT))
+        && (res.exists(WIND) || res.exists(LEGACY_WIND))
 }
 
 fn remove_controller(world: &mut World, controller: Entity) {
@@ -228,7 +234,12 @@ fn update(world: &mut World) {
         kit_scene::set_parent(world, controller, owner);
         match surface {
             Surface::Field => {
-                world.insert(controller, settings.script());
+                let field_script = if world.try_resource::<Resources>().is_some_and(|res| res.exists(FIELD_SCRIPT)) {
+                    FIELD_SCRIPT
+                } else {
+                    LEGACY_FIELD_SCRIPT
+                };
+                world.insert(controller, settings.script(field_script));
             }
             Surface::Terrain { .. } => {
                 world.insert(
@@ -288,9 +299,9 @@ mod tests {
         let files = [
             ("circuits.lock", lock.as_bytes()),
             ("circuits/kit.shader/circuit.toml", include_bytes!("../../../circuit/shaders/circuit.toml").as_slice()),
-            (FIELD_SCRIPT, include_bytes!("../../../circuit/shaders/grass/GrassField.x").as_slice()),
+            (FIELD_SCRIPT, include_bytes!("../../../circuit/shaders/grass/GrassField.kx").as_slice()),
             (CLUMP, include_bytes!("../../../circuit/shaders/grass/GrassClump.kfab").as_slice()),
-            (WIND, include_bytes!("../../../circuit/shaders/grass/GrassWind.x").as_slice()),
+            (WIND, include_bytes!("../../../circuit/shaders/grass/GrassWind.kx").as_slice()),
             (SHADER, include_bytes!("../../../circuit/shaders/grass/grass.spv").as_slice()),
             ("scripts/own.x", b"CREATE Own[ VOID CREATE Update(FLOAT dt)[] ]".as_slice()),
         ];
@@ -312,6 +323,35 @@ mod tests {
         extra.0.insert("grass".into(), serde_json::json!({"rows": 2, "columns": 3, "spacing": 1.0}));
         app.world.insert(owner, extra);
         (app, owner)
+    }
+
+    #[test]
+    fn older_grass_circuit_still_runs_with_x_scripts() {
+        let (mut app, owner) = app(true);
+        let current = resources(true);
+        let legacy = current
+            .list_all()
+            .into_iter()
+            .map(|path| {
+                let mut contents = current.read_bytes(&path).unwrap();
+                let legacy_path = match path.as_str() {
+                    FIELD_SCRIPT => LEGACY_FIELD_SCRIPT.to_owned(),
+                    WIND => LEGACY_WIND.to_owned(),
+                    CLUMP => {
+                        contents = String::from_utf8(contents).unwrap().replace(WIND, LEGACY_WIND).into_bytes();
+                        path
+                    }
+                    _ => path,
+                };
+                (legacy_path, contents)
+            })
+            .collect();
+        app.world.insert_resource(Resources::in_memory(legacy));
+        app.update(0.1);
+        let controller = app.world.get::<Children>(owner).unwrap().0[0];
+        assert_eq!(app.world.get::<Script>(controller).unwrap().path, LEGACY_FIELD_SCRIPT);
+        assert_eq!(app.world.get::<Children>(controller).unwrap().0.len(), 6);
+        assert!(app.world.resource::<Console>().lines().is_empty());
     }
 
     #[test]

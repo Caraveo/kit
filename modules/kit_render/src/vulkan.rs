@@ -1883,7 +1883,7 @@ impl Renderer {
                 &[offset as u32],
             );
 
-            if view.backdrop {
+            if view.backdrop || world.try_resource::<crate::SkyFrame>().is_some_and(|sky| sky.enabled) {
                 device.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, p.backdrop);
                 device.cmd_draw(cmd, 3, 1, 0, 0);
             }

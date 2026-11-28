@@ -80,7 +80,10 @@ pub fn add_default_modules(app: &mut App, project_root: std::path::PathBuf, conf
         // Circuits with engine-side runtimes. Each does nothing unless the
         // project has that Circuit installed and enabled (circuits.lock).
         .add_module(kit_multiplayer::MultiplayerModule)
-        .add_module(kit_cinematics::CinematicsModule);
+        .add_module(kit_cinematics::CinematicsModule)
+        // Sky is optional and remains inert unless kit_sky is enabled.
+        // Keep it last so it can observe scripts and lights.
+        .add_module(kit_sky::SkyModule);
 }
 
 /// Build an app for a project and load its main scene.

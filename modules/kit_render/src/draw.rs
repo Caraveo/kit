@@ -5,7 +5,7 @@
 
 use crate::meshes::MeshData;
 use crate::model_asset::{self, Material, ModelAsset};
-use crate::{GridPlane, View, is_model_bundle, srgb_to_linear};
+use crate::{GridPlane, SkyFrame, View, is_model_bundle, srgb_to_linear};
 use anyhow::{Context, Result};
 use glam::{Mat4, Vec3, Vec4};
 use kit_ecs::{Entity, World};
@@ -27,6 +27,10 @@ pub struct FrameUniforms {
     pub inv_view_proj: [[f32; 4]; 4],
     pub lights: [[[f32; 4]; 3]; kit_light::MAX_LIGHTS],
     pub shadow_view_proj: [[f32; 4]; 4],
+    pub sky_top: [f32; 4],
+    pub sky_horizon: [f32; 4],
+    pub sky_bottom: [f32; 4],
+    pub sky_sun: [f32; 4],
 }
 
 /// Per-draw shader data (`Push` in shaders.wgsl).
@@ -60,6 +64,7 @@ pub fn frame_uniforms(world: &World, view: &View) -> FrameUniforms {
             light.color.extend(kind).into(),
         ];
     }
+    let sky = world.try_resource::<SkyFrame>().map(|sky| *sky).unwrap_or_default();
     FrameUniforms {
         view_proj: view.view_proj().to_cols_array_2d(),
         camera_pos: view.camera_pos.extend(1.0).into(),
@@ -74,6 +79,10 @@ pub fn frame_uniforms(world: &World, view: &View) -> FrameUniforms {
         inv_view_proj: view.view_proj().inverse().to_cols_array_2d(),
         lights: gpu_lights,
         shadow_view_proj: Mat4::ZERO.to_cols_array_2d(),
+        sky_top: sky.top.extend(sky.enabled as u32 as f32).into(),
+        sky_horizon: sky.horizon.extend(sky.stars).into(),
+        sky_bottom: sky.bottom.extend(sky.intensity).into(),
+        sky_sun: sky.sun_direction.extend(sky.mode as f32).into(),
     }
 }
 

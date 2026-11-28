@@ -18,6 +18,10 @@ struct Frame {
     inv_view_proj: mat4x4<f32>,
     lights: array<ExtraLight, 8>,
     shadow_view_proj: mat4x4<f32>,
+    sky_top: vec4<f32>,
+    sky_horizon: vec4<f32>,
+    sky_bottom: vec4<f32>,
+    sky_sun: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> frame: Frame;
@@ -430,9 +434,27 @@ fn srgb_to_linear(c: vec3<f32>) -> vec3<f32> {
     return pow(c, vec3<f32>(2.2, 2.2, 2.2));
 }
 
+fn hash21(p: vec2<f32>) -> f32 {
+    let h = dot(p, vec2<f32>(127.1, 311.7));
+    return fract(sin(h) * 43758.5453);
+}
+
 // Dimension's stage: radial-gradient(ellipse at 50% 43%, #40345b, #201b30 50%, #151420 89%)
 @fragment
 fn fs_backdrop(i: FOut) -> @location(0) vec4<f32> {
+    if (frame.sky_top.w > 0.5) {
+        let ray = normalize((frame.inv_view_proj * vec4<f32>(i.uv * 2.0 - 1.0, 1.0, 1.0)).xyz / max((frame.inv_view_proj * vec4<f32>(i.uv * 2.0 - 1.0, 1.0, 1.0)).w, 0.0001) - frame.camera_pos.xyz);
+        let up = clamp(ray.y * 0.5 + 0.5, 0.0, 1.0);
+        var c = mix(frame.sky_bottom.rgb, frame.sky_horizon.rgb, smoothstep(0.0, 0.48, up));
+        c = mix(c, frame.sky_top.rgb, smoothstep(0.48, 1.0, up));
+        let sun = pow(max(dot(ray, normalize(frame.sky_sun.xyz)), 0.0), 900.0);
+        if (frame.sky_sun.w < 1.5) { c += sun * vec3<f32>(1.0, 0.82, 0.55) * 2.0; }
+        if (frame.sky_horizon.w > 0.0 && frame.sky_sun.w > 0.5) {
+            let h = hash21(floor((i.uv + vec2<f32>(frame.params.y * 0.00001, 0.0)) * 900.0));
+            c += step(0.9975, h) * frame.sky_horizon.w * vec3<f32>(0.8, 0.9, 1.0);
+        }
+        return vec4<f32>(c * frame.sky_bottom.w, 1.0);
+    }
     let center = vec2<f32>(0.5, 0.43);
     let radii = vec2<f32>(0.5, 0.57) * 1.41421;
     let t = length((i.uv - center) / radii);

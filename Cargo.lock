@@ -2755,6 +2755,7 @@ dependencies = [
  "kit_rigg",
  "kit_scene",
  "kit_script",
+ "kit_sky",
  "kit_xui",
  "log",
  "raw-window-handle",
@@ -2934,7 +2935,12 @@ version = "0.0.7"
 dependencies = [
  "anyhow",
  "bytemuck",
+ "glam 0.34.3",
+ "kit_core",
+ "kit_ecs",
+ "kit_gamesys",
  "kit_graphics",
+ "kit_scene",
 ]
 
 [[package]]
@@ -3068,6 +3074,22 @@ dependencies = [
  "rfd",
  "serde_json",
  "tempfile",
+]
+
+[[package]]
+name = "kit_sky"
+version = "0.1.0"
+dependencies = [
+ "glam 0.34.3",
+ "kit_core",
+ "kit_ecs",
+ "kit_gamesys",
+ "kit_light",
+ "kit_render",
+ "kit_resource",
+ "serde",
+ "serde_json",
+ "toml 0.9.12+spec-1.1.0",
 ]
 
 [[package]]
