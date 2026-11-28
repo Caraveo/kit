@@ -304,6 +304,31 @@ fn tools() -> Vec<Value> {
             json!({"type":"object","required":["circuit"],"properties":{"project_root":{"type":"string"},"circuit":{"type":"string"}}}),
         ),
         tool(
+            "circuit.search",
+            "Search the official Circuit registry.",
+            json!({"type":"object","properties":{"query":{"type":"string"},"official_only":{"type":"boolean"},"platform":{"type":"string"}}}),
+        ),
+        tool(
+            "circuit.install",
+            "Install a Circuit from a local source directory or the official registry.",
+            json!({"type":"object","required":["circuit"],"properties":{"project_root":{"type":"string"},"circuit":{"type":"string"},"version":{"type":"string"},"source_path":{"type":"string"}}}),
+        ),
+        tool(
+            "circuit.get_capabilities",
+            "Return a Circuit's declared permissions, components, entries, and dependencies.",
+            json!({"type":"object","required":["circuit"],"properties":{"project_root":{"type":"string"},"circuit":{"type":"string"}}}),
+        ),
+        tool(
+            "circuit.get_tools",
+            "List automation tools dynamically exposed by an enabled Circuit.",
+            json!({"type":"object","required":["circuit"],"properties":{"project_root":{"type":"string"},"circuit":{"type":"string"}}}),
+        ),
+        tool(
+            "guide.getting_started",
+            "Explain how an AI agent and developer use KIT MCP, x scripts, Diagrams, and Circuits.",
+            json!({}),
+        ),
+        tool(
             "scene.duplicate",
             "Duplicate a scene file.",
             json!({"type":"object","required":["scene","destination"],"properties":{"project_root":{"type":"string"},"scene":{"type":"string"},"destination":{"type":"string"},"overwrite":{"type":"boolean"}}}),
@@ -411,6 +436,11 @@ fn tool_call(params: &Value) -> Result<Value> {
         "scene.get_statistics" => scene_statistics(arguments),
         "circuit.inspect" => circuit_inspect(arguments),
         "circuit.remove" => circuit_remove(arguments),
+        "circuit.search" => circuit_search(arguments),
+        "circuit.install" => circuit_install(arguments),
+        "circuit.get_capabilities" => circuit_capabilities(arguments),
+        "circuit.get_tools" => circuit_tools(arguments),
+        "guide.getting_started" => getting_started(arguments),
         "scene.duplicate" => scene_duplicate(arguments),
         "scene.rename" => scene_rename(arguments),
         "scene.delete" => scene_delete(arguments),
@@ -871,6 +901,126 @@ fn circuit_remove(arguments: &Value) -> Result<Value> {
     let id = arguments.get("circuit").and_then(Value::as_str).context("circuit is required")?;
     install::uninstall(&root, id)?;
     Ok(json!({"circuit":id,"removed":true}))
+}
+
+fn circuit_search(arguments: &Value) -> Result<Value> {
+    let client = kit_circuit::registry::Client::new(
+        kit_circuit::registry::api_base(),
+        std::env::var("KIT_REX_TOKEN").ok().filter(|token| !token.is_empty()),
+    );
+    let page = client.list(&kit_circuit::registry::Query {
+        search: arguments.get("query").and_then(Value::as_str).unwrap_or_default().to_owned(),
+        official_only: arguments.get("official_only").and_then(Value::as_bool).unwrap_or(false),
+        platform: arguments.get("platform").and_then(Value::as_str).map(str::to_owned),
+        page: 1,
+    })?;
+    Ok(json!({
+        "total":page.total,
+        "page":page.page,
+        "circuits":page.circuits.into_iter().map(|c| json!({
+            "id":c.id,
+            "name":c.name,
+            "description":c.description,
+            "official":c.official,
+            "tags":c.tags,
+            "license":c.license,
+            "documentation":c.documentation,
+            "repository":c.repository,
+            "latest":c.latest.map(|r| json!({"version":r.version,"channel":r.channel,"kit":r.kit,"platforms":r.platforms,"yanked":r.yanked})),
+            "release_count":c.release_count
+        })).collect::<Vec<_>>()
+    }))
+}
+
+fn circuit_install(arguments: &Value) -> Result<Value> {
+    let root = project_root(arguments)?;
+    let id = arguments.get("circuit").and_then(Value::as_str).context("circuit is required")?;
+    if let Some(source) = arguments.get("source_path").and_then(Value::as_str) {
+        let (manifest, bytes) = kit_circuit::package::pack(Path::new(source))?;
+        if manifest.circuit.id != id {
+            bail!("source Circuit id is `{}`, but `{id}` was requested", manifest.circuit.id);
+        }
+        let release = kit_circuit::package::release_manifest(&manifest, &bytes, None, None);
+        kit_circuit::install::install(&root, &release, &bytes, &[], &format!("local:{source}"))?;
+        return Ok(json!({"circuit":id,"version":manifest.circuit.version,"installed":true,"source":source}));
+    }
+    let client = kit_circuit::registry::Client::new(
+        kit_circuit::registry::api_base(),
+        std::env::var("KIT_REX_TOKEN").ok().filter(|token| !token.is_empty()),
+    );
+    let releases = client.releases(id)?;
+    let requested = arguments.get("version").and_then(Value::as_str);
+    let release = releases
+        .into_iter()
+        .find(|release| requested.is_none_or(|version| release.summary.version == version))
+        .context("requested Circuit release was not found")?;
+    let version = release.summary.version.clone();
+    let publisher = client.circuit(id)?.publisher;
+    let bytes = client.download(id, &version, |_, _| {})?;
+    kit_circuit::install::install(
+        &root,
+        &release.release,
+        &bytes,
+        &publisher.keys,
+        &format!("registry:{}", client.base()),
+    )?;
+    Ok(json!({"circuit":id,"version":version,"installed":true}))
+}
+
+fn circuit_capabilities(arguments: &Value) -> Result<Value> {
+    let root = project_root(arguments)?;
+    let id = arguments.get("circuit").and_then(Value::as_str).context("circuit is required")?;
+    let installed = install::installed(&root)?
+        .into_iter()
+        .find(|c| c.lock.id == id)
+        .with_context(|| format!("{id} isn't installed"))?;
+    let manifest = installed.manifest.context("installed Circuit manifest is unavailable")?;
+    Ok(
+        json!({"id":id,"enabled":installed.lock.enabled,"permissions":manifest.circuit.permissions,"dependencies":manifest.dependencies,"components":manifest.components,"entry":manifest.entry,"config":manifest.config}),
+    )
+}
+
+fn circuit_tools(arguments: &Value) -> Result<Value> {
+    let root = project_root(arguments)?;
+    let id = arguments.get("circuit").and_then(Value::as_str).context("circuit is required")?;
+    let installed = install::installed(&root)?
+        .into_iter()
+        .find(|c| c.lock.id == id)
+        .with_context(|| format!("{id} isn't installed"))?;
+    if !installed.lock.enabled {
+        bail!("Circuit `{id}` is disabled");
+    }
+    let tools = match id {
+        "kit_sky" => vec![
+            json!({"name":"sky.set_type","description":"Set the Sky component type."}),
+            json!({"name":"sky.apply_preset","description":"Apply a built-in Sky preset."}),
+            json!({"name":"sky.set_time","description":"Set Sky time of day."}),
+            json!({"name":"sky.set_cloud_coverage","description":"Set Sky cloud coverage."}),
+            json!({"name":"sky.set_weather","description":"Set Sky weather preset."}),
+            json!({"name":"sky.set_sun_direction","description":"Set Sky sun direction."}),
+            json!({"name":"sky.inspect","description":"Inspect Sky settings."}),
+        ],
+        _ => Vec::new(),
+    };
+    Ok(json!({"circuit":id,"tools":tools,"dynamic_registration":!tools.is_empty()}))
+}
+
+fn getting_started(_arguments: &Value) -> Result<Value> {
+    Ok(json!({
+        "workflow":[
+            "Call project.inspect or project.create to establish a project context.",
+            "Call component.list_available and circuit.list before editing scenes.",
+            "Use scene.create, entity.create, component.add, and component.set_property for native scene construction.",
+            "Use script.get_api or kit://engine/scripting before writing x scripts; use script.create, script.validate, and script.attach.",
+            "Use Diagram components and the Diagram module for visual logic; inspect installed Diagram catalogs before creating graph nodes.",
+            "Use circuit.search, circuit.install, circuit.enable, and circuit.get_capabilities to add optional functionality.",
+            "Use project.create_checkpoint before large mutations and project.validate/scene.validate afterward.",
+            "Use capability reporting to detect unavailable runtime, physics, or viewport operations instead of assuming they exist."
+        ],
+        "mcp":{"launch":"cargo run -p kit_mcp -- --stdio","transport":"stdio","stdout":"JSON-RPC only","project_scope":"All file mutations are constrained to the selected Kit project."},
+        "x":{"extension":".x","lifecycle":["Init","Update","Final","OnCollision","OnTrigger"],"api_resource":"kit://engine/scripting"},
+        "circuits":{"manifest":"circuit.toml","lockfile":"circuits.lock","installation":"circuits/<id>","safety":"Circuit code is not executed during discovery or installation."}
+    }))
 }
 
 fn scene_duplicate(arguments: &Value) -> Result<Value> {
