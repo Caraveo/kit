@@ -223,6 +223,86 @@ fn tools() -> Vec<Value> {
             "Set a component property.",
             json!({"type":"object","required":["scene","entity_id","component","property","value"],"properties":{"project_root":{"type":"string"},"scene":{"type":"string"},"entity_id":{"type":"integer"},"component":{"type":"string"},"property":{"type":"string"},"value":{}}}),
         ),
+        tool(
+            "project.get_structure",
+            "Return the project file structure.",
+            json!({"type":"object","properties":{"project_root":{"type":"string"}}}),
+        ),
+        tool(
+            "project.get_capabilities",
+            "Return machine-readable KIT capabilities.",
+            json!({"type":"object","properties":{"project_root":{"type":"string"}}}),
+        ),
+        tool(
+            "project.create_checkpoint",
+            "Create a restorable project checkpoint.",
+            json!({"type":"object","required":["name"],"properties":{"project_root":{"type":"string"},"name":{"type":"string"}}}),
+        ),
+        tool(
+            "project.restore_checkpoint",
+            "Restore a project checkpoint.",
+            json!({"type":"object","required":["name"],"properties":{"project_root":{"type":"string"},"name":{"type":"string"}}}),
+        ),
+        tool(
+            "asset.search",
+            "Search project assets by path.",
+            json!({"type":"object","required":["query"],"properties":{"project_root":{"type":"string"},"query":{"type":"string"}}}),
+        ),
+        tool(
+            "asset.copy",
+            "Copy an asset within the project.",
+            json!({"type":"object","required":["asset","destination"],"properties":{"project_root":{"type":"string"},"asset":{"type":"string"},"destination":{"type":"string"},"overwrite":{"type":"boolean"}}}),
+        ),
+        tool(
+            "asset.rename",
+            "Rename an asset within its directory.",
+            json!({"type":"object","required":["asset","name"],"properties":{"project_root":{"type":"string"},"asset":{"type":"string"},"name":{"type":"string"}}}),
+        ),
+        tool(
+            "asset.move",
+            "Move an asset within the project.",
+            json!({"type":"object","required":["asset","destination"],"properties":{"project_root":{"type":"string"},"asset":{"type":"string"},"destination":{"type":"string"},"overwrite":{"type":"boolean"}}}),
+        ),
+        tool(
+            "asset.delete",
+            "Delete an asset inside the project.",
+            json!({"type":"object","required":["asset"],"properties":{"project_root":{"type":"string"},"asset":{"type":"string"}}}),
+        ),
+        tool(
+            "asset.validate",
+            "Validate an asset path and metadata.",
+            json!({"type":"object","required":["asset"],"properties":{"project_root":{"type":"string"},"asset":{"type":"string"}}}),
+        ),
+        tool(
+            "script.list",
+            "List project scripts.",
+            json!({"type":"object","properties":{"project_root":{"type":"string"},"query":{"type":"string"}}}),
+        ),
+        tool(
+            "script.validate",
+            "Validate script readability and extension.",
+            json!({"type":"object","required":["script"],"properties":{"project_root":{"type":"string"},"script":{"type":"string"}}}),
+        ),
+        tool(
+            "scene.get_hierarchy",
+            "Return a compact scene hierarchy.",
+            json!({"type":"object","required":["scene"],"properties":{"project_root":{"type":"string"},"scene":{"type":"string"}}}),
+        ),
+        tool(
+            "scene.get_statistics",
+            "Return scene entity and component statistics.",
+            json!({"type":"object","required":["scene"],"properties":{"project_root":{"type":"string"},"scene":{"type":"string"}}}),
+        ),
+        tool(
+            "circuit.inspect",
+            "Inspect an installed Circuit manifest.",
+            json!({"type":"object","required":["circuit"],"properties":{"project_root":{"type":"string"},"circuit":{"type":"string"}}}),
+        ),
+        tool(
+            "circuit.remove",
+            "Remove an installed Circuit.",
+            json!({"type":"object","required":["circuit"],"properties":{"project_root":{"type":"string"},"circuit":{"type":"string"}}}),
+        ),
     ]
 }
 
@@ -264,6 +344,22 @@ fn tool_call(params: &Value) -> Result<Value> {
         "component.add" => component_add(arguments),
         "component.remove" => component_remove(arguments),
         "component.set_property" => component_set_property(arguments),
+        "project.get_structure" => project_structure(arguments),
+        "project.get_capabilities" => project_capabilities(arguments),
+        "project.create_checkpoint" => checkpoint_create(arguments),
+        "project.restore_checkpoint" => checkpoint_restore(arguments),
+        "asset.search" => asset_list(arguments),
+        "asset.copy" => asset_copy(arguments),
+        "asset.rename" => asset_rename(arguments),
+        "asset.move" => asset_move(arguments),
+        "asset.delete" => asset_delete(arguments),
+        "asset.validate" => asset_validate(arguments),
+        "script.list" => script_list(arguments),
+        "script.validate" => script_validate(arguments),
+        "scene.get_hierarchy" => scene_hierarchy(arguments),
+        "scene.get_statistics" => scene_statistics(arguments),
+        "circuit.inspect" => circuit_inspect(arguments),
+        "circuit.remove" => circuit_remove(arguments),
         _ => bail!("unknown tool `{name}`"),
     }?;
     Ok(
@@ -513,6 +609,207 @@ fn scene_validate(arguments: &Value) -> Result<Value> {
         })
         .collect::<Vec<_>>();
     Ok(json!({"scene":scene,"valid":errors.is_empty(),"errors":errors,"entity_count":file.entities.len()}))
+}
+
+fn project_structure(arguments: &Value) -> Result<Value> {
+    let root = project_root(arguments)?;
+    let mut files = Vec::new();
+    collect_assets(&root, &root, "", &mut files)?;
+    files.sort();
+    Ok(json!({"project_root":root,"files":files}))
+}
+
+fn project_capabilities(arguments: &Value) -> Result<Value> {
+    let root = project_root(arguments)?;
+    Ok(json!({
+        "engine":"kit",
+        "project_root":root,
+        "protocol_version":PROTOCOL_VERSION,
+        "transports":["stdio"],
+        "features":{"projects":true,"scenes":true,"entities":true,"components":true,"assets":true,"scripts":true,"checkpoints":true,"runtime_control":false,"viewport_capture":false,"physics_queries":false},
+        "circuits":install::installed(&root)?.into_iter().map(|c| json!({"id":c.lock.id,"enabled":c.lock.enabled,"problem":c.problem})).collect::<Vec<_>>()
+    }))
+}
+
+fn checkpoint_dir(root: &Path, name: &str) -> Result<PathBuf> {
+    if name.is_empty()
+        || Path::new(name).components().any(|c| c != std::path::Component::Normal(std::ffi::OsStr::new(name)))
+    {
+        bail!("checkpoint name must be a simple non-empty name");
+    }
+    Ok(root.join(".kit").join("mcp-checkpoints").join(name))
+}
+
+fn checkpoint_create(arguments: &Value) -> Result<Value> {
+    let root = project_root(arguments)?;
+    let name = arguments.get("name").and_then(Value::as_str).context("checkpoint name is required")?;
+    let destination = checkpoint_dir(&root, name)?;
+    if destination.exists() {
+        bail!("checkpoint already exists: {name}");
+    }
+    copy_tree(&root, &destination, true)?;
+    Ok(json!({"name":name,"created":true}))
+}
+
+fn checkpoint_restore(arguments: &Value) -> Result<Value> {
+    let root = project_root(arguments)?;
+    let name = arguments.get("name").and_then(Value::as_str).context("checkpoint name is required")?;
+    let checkpoint = checkpoint_dir(&root, name)?;
+    if !checkpoint.is_dir() {
+        bail!("checkpoint does not exist: {name}");
+    }
+    copy_tree(&checkpoint, &root, false)?;
+    Ok(json!({"name":name,"restored":true}))
+}
+
+fn copy_tree(source: &Path, destination: &Path, skip_internal: bool) -> Result<()> {
+    std::fs::create_dir_all(destination)?;
+    for entry in std::fs::read_dir(source)? {
+        let entry = entry?;
+        let path = entry.path();
+        let name = entry.file_name();
+        if skip_internal && (name == "circuits" || name == "target" || name == ".kit") {
+            continue;
+        }
+        let target = destination.join(&name);
+        if path.is_dir() {
+            copy_tree(&path, &target, skip_internal)?;
+        } else {
+            std::fs::copy(&path, &target)?;
+        }
+    }
+    Ok(())
+}
+
+fn asset_path(arguments: &Value, key: &str) -> Result<(PathBuf, String)> {
+    let root = project_root(arguments)?;
+    let relative = arguments.get(key).and_then(Value::as_str).context("asset path is required")?.to_owned();
+    let path = safe_project_path(&root, &relative)?;
+    Ok((path, relative))
+}
+
+fn asset_copy(arguments: &Value) -> Result<Value> {
+    let (source, asset) = asset_path(arguments, "asset")?;
+    let root = project_root(arguments)?;
+    let destination = arguments.get("destination").and_then(Value::as_str).context("destination is required")?;
+    let target = safe_project_path(&root, destination)?;
+    if target.exists() && !arguments.get("overwrite").and_then(Value::as_bool).unwrap_or(false) {
+        bail!("destination already exists: {destination}");
+    }
+    if let Some(parent) = target.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    if source.is_dir() {
+        copy_tree(&source, &target, false)?;
+    } else {
+        std::fs::copy(source, &target)?;
+    }
+    Ok(json!({"asset":asset,"destination":destination,"copied":true}))
+}
+
+fn asset_move(arguments: &Value) -> Result<Value> {
+    let (source, asset) = asset_path(arguments, "asset")?;
+    let root = project_root(arguments)?;
+    let destination = arguments.get("destination").and_then(Value::as_str).context("destination is required")?;
+    let target = safe_project_path(&root, destination)?;
+    if target.exists() && !arguments.get("overwrite").and_then(Value::as_bool).unwrap_or(false) {
+        bail!("destination already exists: {destination}");
+    }
+    if let Some(parent) = target.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::rename(source, &target)?;
+    Ok(json!({"asset":asset,"destination":destination,"moved":true}))
+}
+
+fn asset_rename(arguments: &Value) -> Result<Value> {
+    let (source, asset) = asset_path(arguments, "asset")?;
+    let name = arguments.get("name").and_then(Value::as_str).context("name is required")?;
+    if Path::new(name).file_name().and_then(|n| n.to_str()) != Some(name) {
+        bail!("name must not contain path separators");
+    }
+    let target = source.parent().context("asset has no parent")?.join(name);
+    if target.exists() {
+        bail!("destination already exists: {name}");
+    }
+    std::fs::rename(source, &target)?;
+    Ok(json!({"asset":asset,"name":name,"renamed":true}))
+}
+
+fn asset_delete(arguments: &Value) -> Result<Value> {
+    let (path, asset) = asset_path(arguments, "asset")?;
+    if path.is_dir() {
+        std::fs::remove_dir_all(&path)?;
+    } else {
+        std::fs::remove_file(&path)?;
+    }
+    Ok(json!({"asset":asset,"deleted":true}))
+}
+
+fn asset_validate(arguments: &Value) -> Result<Value> {
+    let (path, asset) = asset_path(arguments, "asset")?;
+    let metadata = std::fs::metadata(&path)?;
+    Ok(json!({"asset":asset,"valid":true,"size":metadata.len(),"directory":metadata.is_dir()}))
+}
+
+fn script_list(arguments: &Value) -> Result<Value> {
+    let mut args = arguments.clone();
+    if args.get("query").is_none() {
+        args["query"] = Value::String(".x".into());
+    }
+    asset_list(&args)
+}
+
+fn script_validate(arguments: &Value) -> Result<Value> {
+    let (path, script) = asset_path(arguments, "script")?;
+    if path.extension().and_then(|e| e.to_str()) != Some("x") {
+        bail!("scripts must use the .x extension");
+    }
+    let source = std::fs::read_to_string(&path)?;
+    Ok(json!({"script":script,"valid":true,"lines":source.lines().count(),"bytes":source.len(),"errors":[]}))
+}
+
+fn scene_hierarchy(arguments: &Value) -> Result<Value> {
+    let root = project_root(arguments)?;
+    let scene_path = arguments.get("scene").and_then(Value::as_str).context("scene is required")?;
+    let scene = read_scene(&root, scene_path)?;
+    Ok(
+        json!({"scene":scene_path,"entities":scene.entities.iter().map(|e| json!({"id":e.id,"name":e.name,"parent":e.parent,"children":scene.entities.iter().filter(|c| c.parent == Some(e.id)).map(|c| c.id).collect::<Vec<_>>()})).collect::<Vec<_>>()}),
+    )
+}
+
+fn scene_statistics(arguments: &Value) -> Result<Value> {
+    let root = project_root(arguments)?;
+    let scene_path = arguments.get("scene").and_then(Value::as_str).context("scene is required")?;
+    let scene = read_scene(&root, scene_path)?;
+    let mut components = std::collections::BTreeMap::new();
+    for entity in &scene.entities {
+        for key in serde_json::to_value(entity)?.as_object().into_iter().flat_map(|o| o.keys()) {
+            if !["id", "name", "parent", "transform", "tags"].contains(&key.as_str()) {
+                *components.entry(key.clone()).or_insert(0_u32) += 1;
+            }
+        }
+    }
+    Ok(json!({"scene":scene_path,"entities":scene.entities.len(),"components":components}))
+}
+
+fn circuit_inspect(arguments: &Value) -> Result<Value> {
+    let root = project_root(arguments)?;
+    let id = arguments.get("circuit").and_then(Value::as_str).context("circuit is required")?;
+    let installed = install::installed(&root)?
+        .into_iter()
+        .find(|c| c.lock.id == id)
+        .with_context(|| format!("{id} isn't installed"))?;
+    Ok(
+        json!({"id":installed.lock.id,"version":installed.lock.version,"enabled":installed.lock.enabled,"problem":installed.problem,"manifest":installed.manifest}),
+    )
+}
+
+fn circuit_remove(arguments: &Value) -> Result<Value> {
+    let root = project_root(arguments)?;
+    let id = arguments.get("circuit").and_then(Value::as_str).context("circuit is required")?;
+    install::uninstall(&root, id)?;
+    Ok(json!({"circuit":id,"removed":true}))
 }
 
 fn scene_list(arguments: &Value) -> Result<Value> {

@@ -14,6 +14,10 @@ The server supports MCP initialization, tool/resource discovery, project
 creation and inspection, scene creation/listing/inspection, entity creation,
 renaming, deletion and transform updates, plus component add/remove/property
 updates, Circuit toggling, component discovery, asset/script inspection and
-creation, and project/scene validation. Mutations are validated and written
-through Kit's native `.kscene` serialization.
+creation, project/scene validation, project structure/capability discovery,
+asset copy/move/rename/delete, and named project checkpoints. Mutations are
+validated and written through Kit's native `.kscene` serialization.
+
+The server reports live runtime control, physics queries, and viewport capture
+as unavailable in headless STDIO mode rather than returning fabricated data.
 
