@@ -33,5 +33,5 @@ enabled = true
 id = "kit_sky"
 version = "0.1.0"
 sha256 = "97314ed39a7791b470fd134b337e2922812196e44f3a969ad36d970b74947182"
-source = "local build of circuits/kit_sky"
+source = "local build of circuit/sky"
 enabled = true
