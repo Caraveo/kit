@@ -3,7 +3,7 @@ resolver = "3"
 members = ["modules/*", "store/launcher", "store/launcher-core", "kit", "player", "editor", "web/player", "circuit/multiplayer/sdk", "circuit/multiplayer/runtime", "circuit/cinematics/runtime", "circuit/shaders/compiler", "circuit/shaders/editor", "circuit/sky/runtime", "circuit/mcp/runtime"]
 
 [workspace.package]
-version = "0.0.7"
+version = "0.0.8"
 edition = "2024"
 rust-version = "1.85"
 

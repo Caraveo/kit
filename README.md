@@ -12,7 +12,7 @@ Kit runs on **Linux, Windows and macOS** and is written in Rust (Vulkan on deskt
 
 **[⬇ Download Kit](https://github.com/caraveo/kit/releases/latest)** · [Website](https://kitgameengine.win) · [Docs](documentation/src/content/docs) · [Changelog](CHANGELOG.md) · [Report a problem](https://github.com/caraveo/kit/issues)
 
-Kit v0.0.7 adds animated water with shoreline foam, GPU-driven terrain grass, and terrain tiles you can stitch and sculpt together. See the [release notes](CHANGELOG.md#v007-water-gpu-grass-and-stitched-terrain).
+Kit v0.0.8 adds native Vulkan radiance rendering for water, the Sky Circuit, and a local MCP Automation API for AI-assisted project development. See the [release notes](CHANGELOG.md#v008-sky-radiance-and-ai-automation).
 
 ![The Kit editor: the object list and assets on the left, a 3D terrain scene in the viewport with the Rover selected, and the inspector on the right](docs/images/editor.webp)
 
@@ -53,6 +53,9 @@ Plus:
 - **Physics** (Rapier): rigid bodies, colliders and triggers, all set up in the inspector.
 - **Sculptable terrain** with stitched tiles, plus lights, cameras, and **positional sound**.
 - The **[Shaders Circuit](circuit/shaders)** adds animated water, GPU-driven terrain grass, and a visual shader editor for desktop Vulkan. Try the [Grass example](examples/grass).
+- The **[Sky Circuit](circuit/sky)** adds procedural, gradient, and space skies with time of day, stars, sun controls, and safe fullscreen rendering.
+- The **[MCP Circuit](circuit/mcp)** exposes project, scene, entity, component, asset, script, Circuit, checkpoint, and validation tools to compatible AI clients over local STDIO. Configure Copilot with `copilot mcp add kit -- cargo run --manifest-path /path/to/kit/Cargo.toml -p kit_mcp -- --stdio`.
+- **Radiance** adds optional Vulkan ray-traced water reflections with capability detection and a raster fallback.
 - **Particle Emitters** (+ Add component): continuous streams and bursts, with direction, spread, speed, gravity, size, color and an optional texture. They preview live in the editor.
 - **Fog Emitters** (+ Add component) create drifting clouds. Open [Kit Fog](examples/kit_fog) or [Volumetric Fog](examples/volumetric_fog) to see fog in a scene.
 - **Effects:** post-processing volumes for bloom, color grading, fog, depth of field, vignette and more.
@@ -83,11 +86,11 @@ Get the file for your computer from the **[latest release](https://github.com/ca
 
 | Your computer | Download | Then |
 |---|---|---|
-| Mac (Apple Silicon or Intel) | Look for `kit-0.0.7-macos-arm64.dmg` or `kit-0.0.7-macos-x86_64.dmg`. Older downloads: [`kit-0.0.4-macos-arm64.dmg`](https://github.com/caraveo/kit/releases/download/v0.0.4/kit-0.0.4-macos-arm64.dmg) or [`kit-0.0.4-macos-x86_64.dmg`](https://github.com/caraveo/kit/releases/download/v0.0.4/kit-0.0.4-macos-x86_64.dmg) | Open it and drag **Kit** into **Applications**. |
-| Windows 10/11 (most PCs) | `kit-0.0.7-windows-x86_64.zip` | Right-click → **Extract All**, then run **kit-editor.exe**. |
-| Windows 11 on ARM | `kit-0.0.7-windows-arm64.zip` | Same as above. |
-| Ubuntu / Debian | `kit_0.0.7_amd64.deb` (or `_arm64.deb`) | `sudo apt install ./kit_0.0.7_amd64.deb`, then open **Kit** from your apps. |
-| Other Linux | `kit-0.0.7-linux-x86_64.tar.gz` (or `-aarch64`) | `tar -xzf kit-0.0.7-linux-x86_64.tar.gz && cd kit-0.0.7-linux-x86_64 && ./kit-editor` |
+| Mac (Apple Silicon or Intel) | Look for `kit-0.0.8-macos-arm64.dmg` or `kit-0.0.8-macos-x86_64.dmg`. Older downloads: [`kit-0.0.4-macos-arm64.dmg`](https://github.com/caraveo/kit/releases/download/v0.0.4/kit-0.0.4-macos-arm64.dmg) or [`kit-0.0.4-macos-x86_64.dmg`](https://github.com/caraveo/kit/releases/download/v0.0.4/kit-0.0.4-macos-x86_64.dmg) | Open it and drag **Kit** into **Applications**. |
+| Windows 10/11 (most PCs) | `kit-0.0.8-windows-x86_64.zip` | Right-click → **Extract All**, then run **kit-editor.exe**. |
+| Windows 11 on ARM | `kit-0.0.8-windows-arm64.zip` | Same as above. |
+| Ubuntu / Debian | `kit_0.0.8_amd64.deb` (or `_arm64.deb`) | `sudo apt install ./kit_0.0.8_amd64.deb`, then open Kit from your apps. |
+| Other Linux | `kit-0.0.8-linux-x86_64.tar.gz` (or `-aarch64`) | `tar -xzf kit-0.0.8-linux-x86_64.tar.gz && cd kit-0.0.8-linux-x86_64 && ./kit-editor` |
 
 Not sure which Mac you have? Apple menu → **About This Mac**: "Chip: Apple M…" means Apple Silicon, "Processor: Intel…" means Intel.
 

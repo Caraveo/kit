@@ -1,5 +1,31 @@
 # Changelog
 
+## v0.0.8: Sky, Radiance, and AI automation
+
+### Sky Circuit
+
+- Added the official `kit_sky` Circuit with procedural, gradient, and space sky modes.
+- Added time-of-day progression, procedural stars, configurable sun controls, presets, and perspective/orthographic-safe fullscreen rendering.
+- Sky remains optional and is loaded only when the project enables the Circuit.
+
+### Radiance water rendering
+
+- Added the optional `kit_radiance` native module for Vulkan ray-traced water reflections.
+- Added acceleration-structure provisioning, ray-generation/miss/closest-hit shaders, light ray controls, capability detection, and a safe raster fallback.
+
+### KIT MCP Automation API
+
+- Added the official `kit.mcp` Circuit and local framed JSON-RPC STDIO server.
+- Added project, scene, entity, component, asset, script, Circuit, validation, checkpoint, and capability tools.
+- Added machine-readable x scripting and Diagram guidance through `script.get_api`, `guide.getting_started`, and `kit://engine/scripting`.
+- Added local and registry Circuit installation tools with project-bound path validation.
+- Added conditional MCP settings to Project Settings when `kit.mcp` is installed.
+
+### Reliability and editor
+
+- Added per-system panic reporting to the editor Console and safe Play-mode recovery.
+- Added stricter optional-Circuit loading and retained native scene data for unknown Circuit components.
+
 ## v0.0.7: Water, GPU grass, and stitched terrain
 
 ### Shaders Circuit
