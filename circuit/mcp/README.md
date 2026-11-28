@@ -10,8 +10,9 @@ Run it from a Kit project with:
 cargo run -p kit_mcp -- --stdio
 ```
 
-The initial server supports MCP initialization, tool/resource discovery,
-project inspection, scene listing and inspection, and installed-Circuit
-inspection. Mutating operations will be added through the same validated
-command surface.
+The server supports MCP initialization, tool/resource discovery, project
+creation and inspection, scene creation/listing/inspection, entity creation,
+renaming, deletion and transform updates, plus component add/remove/property
+updates and installed-Circuit inspection. Mutations are validated and written
+through Kit's native `.kscene` serialization.
 
