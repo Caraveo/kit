@@ -1,7 +1,7 @@
 name: kit-engine
 title: KIT Game Engine
 base: core24
-version: '0.0.5'
+version: '0.0.7'
 summary: Native game development engine
 description: |
   Tell stories. Craft your game.
@@ -23,8 +23,16 @@ apps:
 parts:
   kit-release:
     plugin: nil
-    source: https://github.com/Caraveo/kit/releases/download/v0.0.5/kit-0.0.5-linux-x86_64.tar.gz
-    source-checksum: sha256/d979d70f5e320eda8774fd1113b1b399940297619f25cca7edd4c158de001628
+    build-packages: [ca-certificates, curl]
+    override-pull: |
+      release="https://github.com/Caraveo/kit/releases/download/v${CRAFT_PROJECT_VERSION}"
+      archive="kit-${CRAFT_PROJECT_VERSION}-linux-x86_64.tar.gz"
+      cd "$CRAFT_PART_SRC"
+      curl -fsSL "$release/$archive" -o "$archive"
+      curl -fsSL "$release/SHA256SUMS" -o SHA256SUMS
+      awk -v archive="$archive" '$2 == archive { print }' SHA256SUMS > kit.sha256
+      sha256sum --check kit.sha256
+      tar -xzf "$archive" --strip-components=1
     override-build: |
       cp -a kit-editor kit-player ffmpeg players examples LICENSE BRANDING.md README.md "$CRAFT_PART_INSTALL/"
       install -Dm644 kit.png "$CRAFT_PART_INSTALL/usr/share/icons/kit.png"
