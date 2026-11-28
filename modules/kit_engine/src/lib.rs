@@ -23,6 +23,7 @@ use kit_graphics::{Gfx, Presenter};
 use kit_render::{Renderer, Target, View};
 use kit_resource::{Project, Resources};
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
 use winit::application::ApplicationHandler;
@@ -32,6 +33,21 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::window::{Fullscreen, Window, WindowId};
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+fn circuit_enabled(project_root: &Path, id: &str) -> bool {
+    let Ok(text) = std::fs::read_to_string(project_root.join("circuits.lock")) else {
+        return false;
+    };
+    let Ok(table) = text.parse::<toml::Table>() else {
+        return false;
+    };
+    table.get("circuit").and_then(toml::Value::as_array).is_some_and(|circuits| {
+        circuits.iter().any(|circuit| {
+            circuit.get("id").and_then(toml::Value::as_str) == Some(id)
+                && circuit.get("enabled").and_then(toml::Value::as_bool).unwrap_or(true)
+        })
+    })
+}
 
 /// Window settings for [`run`].
 #[derive(Clone, Debug)]
@@ -52,6 +68,7 @@ impl Default for EngineConfig {
 /// Add every standard Kit module to `app`.
 pub fn add_default_modules(app: &mut App, project_root: std::path::PathBuf, config: &kit_resource::ProjectConfig) {
     let physics = &config.physics;
+    let sky_enabled = circuit_enabled(&project_root, "kit_sky");
     app.add_module(kit_resource::ResourceModule { root: project_root })
         .add_module(kit_scene::SceneModule)
         .add_module(kit_input::InputModule)
@@ -77,13 +94,13 @@ pub fn add_default_modules(app: &mut App, project_root: std::path::PathBuf, conf
         // After scripts and physics, so emitters follow this frame's moves.
         .add_module(kit_particles::ParticlesModule)
         .add_module(kit_fog::FogModule)
-        // Circuits with engine-side runtimes. Each does nothing unless the
-        // project has that Circuit installed and enabled (circuits.lock).
+        // Circuits with engine-side runtimes are registered only when enabled.
         .add_module(kit_multiplayer::MultiplayerModule)
-        .add_module(kit_cinematics::CinematicsModule)
-        // Sky is optional and remains inert unless kit_sky is enabled.
-        // Keep it last so it can observe scripts and lights.
-        .add_module(kit_sky::SkyModule);
+        .add_module(kit_cinematics::CinematicsModule);
+    if sky_enabled {
+        // Keep Sky last so it can observe scripts and lights.
+        app.add_module(kit_sky::SkyModule);
+    }
 }
 
 /// Build an app for a project and load its main scene.

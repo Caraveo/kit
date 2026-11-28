@@ -81,7 +81,8 @@ fn color(s: &str) -> Vec3 {
 }
 
 fn update(world: &mut World) {
-    let enabled = match world.resource::<SkyState>().enabled {
+    let cached_enabled = world.resource::<SkyState>().enabled;
+    let enabled = match cached_enabled {
         Some(value) => value,
         None => {
             let value = world
