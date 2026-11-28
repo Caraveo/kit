@@ -81,15 +81,18 @@ fn color(s: &str) -> Vec3 {
 }
 
 fn update(world: &mut World) {
-    let enabled = world.resource::<SkyState>().enabled.unwrap_or_else(|| {
-        let value = world
-            .resource::<kit_resource::Resources>()
-            .read_text("circuits.lock")
-            .ok()
-            .is_some_and(|text| enabled_in_lock(&text));
-        world.resource_mut::<SkyState>().enabled = Some(value);
-        value
-    });
+    let enabled = match world.resource::<SkyState>().enabled {
+        Some(value) => value,
+        None => {
+            let value = world
+                .resource::<kit_resource::Resources>()
+                .read_text("circuits.lock")
+                .ok()
+                .is_some_and(|text| enabled_in_lock(&text));
+            world.resource_mut::<SkyState>().enabled = Some(value);
+            value
+        }
+    };
     if !enabled {
         return;
     }
