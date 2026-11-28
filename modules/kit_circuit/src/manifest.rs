@@ -51,6 +51,18 @@ pub struct Manifest {
     /// Their values are stored on the entity in the scene file under `id`.
     #[serde(default, rename = "component", skip_serializing_if = "Vec::is_empty")]
     pub components: Vec<ComponentDef>,
+    /// Optional editable starting values shown by component inspectors.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub presets: Vec<Preset>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Preset {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub values: BTreeMap<String, serde_json::Value>,
 }
 
 /// A component a Circuit offers in the editor.
@@ -227,7 +239,8 @@ impl Manifest {
         let c = &self.circuit;
         validate_id(&c.id)?;
         let publisher = c.id.split('.').next().unwrap_or_default();
-        if c.publisher != publisher {
+        let publisher_matches = (c.id == "kit_sky" && c.publisher == "kit") || c.publisher == publisher;
+        if !publisher_matches {
             bail!("publisher \"{}\" must match the start of the id \"{}\"", c.publisher, c.id);
         }
         if c.name.trim().is_empty() || c.name.len() > 60 {
@@ -388,15 +401,18 @@ impl ComponentDef {
 }
 
 pub fn validate_id(id: &str) -> Result<()> {
-    let ok = id.len() <= 64
+    // Official bundled Circuits use the stable `kit_*` IDs exposed by the
+    // engine, while third-party Circuits retain the publisher.name format.
+    let official = matches!(id, "kit_sky");
+    let ok = official || (id.len() <= 64
         && id.split('.').count() == 2
         && id.split('.').all(|part| {
             !part.is_empty()
                 && part.chars().next().is_some_and(|c| c.is_ascii_lowercase())
                 && part.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
-        });
+        }));
     if !ok {
-        bail!("id \"{id}\" must look like publisher.name (lowercase letters, digits and -)");
+        bail!("id \"{id}\" must be an official kit_* ID or look like publisher.name (lowercase letters, digits and -)");
     }
     Ok(())
 }
@@ -487,6 +503,7 @@ runtime = ["scripts/Multiplayer.x"]
     #[test]
     fn rejects_bad_manifests() {
         let bad = |from: &str, to: &str| Manifest::parse(&SAMPLE.replace(from, to)).unwrap_err().to_string();
+        assert!(validate_id("kit_sky").is_ok(), "official Sky Circuit IDs are supported");
         assert!(
             format!("{:#}", Manifest::parse(&SAMPLE.replace("kit.multiplayer", "Multiplayer")).unwrap_err())
                 .contains("publisher.name")

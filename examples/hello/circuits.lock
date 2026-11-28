@@ -28,3 +28,10 @@ version = "0.1.0"
 sha256 = "61580e345e095fa217b128c7841a5355c454a0de764494ad25196c39db066b22"
 source = "local build of /home/caraveo/.copilot/session-state/74e1f4fe-42aa-4fa7-921d-7f20565ec39b/files/shaders-local"
 enabled = true
+
+[[circuit]]
+id = "kit_sky"
+version = "0.1.0"
+sha256 = "97314ed39a7791b470fd134b337e2922812196e44f3a969ad36d970b74947182"
+source = "local build of circuits/kit_sky"
+enabled = true

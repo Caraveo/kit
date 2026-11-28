@@ -1,0 +1,90 @@
+schema = 1
+
+[circuit]
+id = "kit_sky"
+name = "Sky"
+publisher = "kit"
+description = "Procedural, gradient, and space skies with animated time of day, stars, and a synchronized sun."
+version = "0.1.0"
+channel = "beta"
+license = "MIT"
+kit = ">=0.0.7"
+platforms = ["linux", "macos", "windows"]
+architectures = ["any"]
+permissions = []
+documentation = "https://github.com/caraveo/kit/tree/main/circuit/sky"
+repository = "https://github.com/caraveo/kit"
+release_notes = "NOTES.md"
+
+[[component]]
+id = "sky"
+name = "Sky"
+description = "World background. Put this on any object; the first active Sky in hierarchy order is used."
+
+[[component.fields]]
+key = "mode"
+type = "choice"
+options = ["gradient", "procedural", "space"]
+default = "procedural"
+label = "Mode"
+
+[[component.fields]]
+key = "top"
+type = "color"
+default = "#14346e"
+label = "Top color"
+
+[[component.fields]]
+key = "horizon"
+type = "color"
+default = "#9bb9e8"
+label = "Horizon color"
+
+[[component.fields]]
+key = "bottom"
+type = "color"
+default = "#080d1b"
+label = "Bottom color"
+
+[[component.fields]]
+key = "time_of_day"
+type = "number"
+default = 0.35
+min = 0.0
+max = 1.0
+label = "Time of day"
+description = "Normalized day clock. 0.25 is sunrise, 0.5 is noon, 0.75 is sunset."
+
+[[component.fields]]
+key = "day_speed"
+type = "number"
+default = 0.0
+min = -10.0
+max = 10.0
+label = "Day speed"
+
+[[component.fields]]
+key = "stars"
+type = "number"
+default = 0.35
+min = 0.0
+max = 2.0
+label = "Stars"
+
+[[component.fields]]
+key = "intensity"
+type = "number"
+default = 1.0
+min = 0.0
+max = 8.0
+label = "Intensity"
+
+[[presets]]
+id = "clear-day"
+name = "Clear day"
+values = { mode = "procedural", top = "#14346e", horizon = "#9bb9e8", bottom = "#080d1b", time_of_day = 0.5, day_speed = 0.0, stars = 0.0, intensity = 1.0 }
+
+[[presets]]
+id = "night"
+name = "Starry night"
+values = { mode = "space", top = "#02040d", horizon = "#101936", bottom = "#010208", time_of_day = 0.0, day_speed = 0.0, stars = 1.0, intensity = 0.7 }
