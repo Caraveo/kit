@@ -64,6 +64,19 @@ pub const WATER_REFLECTION_SET: u32 = 0;
 pub const WATER_REFLECTION_TLAS_BINDING: u32 = 0;
 pub const WATER_REFLECTION_PARAMS_BINDING: u32 = 1;
 pub const WATER_REFLECTION_OUTPUT_BINDING: u32 = 2;
+pub const WATER_REFLECTION_MATERIALS_BINDING: u32 = 3;
+pub const WATER_REFLECTION_ENVIRONMENT_BINDING: u32 = 4;
+pub const WATER_RADIANCE_FORMAT: vk::Format = vk::Format::R16G16B16A16_SFLOAT;
+
+/// Non-owning output contract between the optional RT dispatch and a water
+/// composite pass. The dispatch writes `GENERAL`; the caller transitions it
+/// to `SHADER_READ_ONLY_OPTIMAL` before sampling.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WaterRadianceTarget {
+    pub image: vk::Image,
+    pub view: vk::ImageView,
+    pub extent: vk::Extent2D,
+}
 
 /// Uniform contract for the in-repository water raygen shader.
 #[repr(C)]

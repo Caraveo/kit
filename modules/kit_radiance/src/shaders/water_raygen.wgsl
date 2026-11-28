@@ -9,8 +9,7 @@ struct Camera {
 };
 
 struct Payload {
-    hit: u32,
-    distance: f32,
+    radiance: vec4<f32>,
 };
 
 @group(0) @binding(0) var scene: acceleration_structure;
@@ -34,8 +33,7 @@ fn main(@builtin(ray_invocation_id) id: vec3<u32>) {
     let incident = normalize(far_world - near_world);
     desc.origin = camera.water_origin.xyz + camera.water_normal.xyz * 0.01;
     desc.dir = reflect(incident, normalize(camera.water_normal.xyz));
-    payload.hit = 0u;
-    payload.distance = 0.0;
+    payload.radiance = vec4<f32>(0.0);
     traceRay(scene, desc, &payload);
-    textureStore(output, vec2<i32>(id.xy), vec4<f32>(f32(payload.hit), payload.distance, 0.0, 0.0));
+    textureStore(output, vec2<i32>(id.xy), payload.radiance);
 }

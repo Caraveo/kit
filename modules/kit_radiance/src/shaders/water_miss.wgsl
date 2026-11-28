@@ -1,15 +1,18 @@
 enable wgpu_ray_tracing_pipeline;
 
 struct Payload {
-    hit: u32,
-    distance: f32,
+    radiance: vec4<f32>,
+};
+
+struct Environment {
+    radiance: vec4<f32>,
 };
 
 var<incoming_ray_payload> payload: Payload;
+@group(0) @binding(4) var<uniform> environment: Environment;
 
 @miss
 @incoming_payload(payload)
 fn main() {
-    payload.hit = 0u;
-    payload.distance = 0.0;
+    payload.radiance = environment.radiance;
 }
