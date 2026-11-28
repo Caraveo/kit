@@ -2849,6 +2849,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "kit_mcp"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "kit_circuit",
+ "kit_gamesys",
+ "kit_resource",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "kit_multiplayer"
 version = "0.1.0"
 dependencies = [
