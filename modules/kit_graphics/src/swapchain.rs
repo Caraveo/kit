@@ -52,13 +52,7 @@ impl Presenter {
         Self::new_with_transparency(gfx, surface, width, height, vsync, false)
     }
 
-    pub fn new_transparent(
-        gfx: &Gfx,
-        surface: vk::SurfaceKHR,
-        width: u32,
-        height: u32,
-        vsync: bool,
-    ) -> Result<Self> {
+    pub fn new_transparent(gfx: &Gfx, surface: vk::SurfaceKHR, width: u32, height: u32, vsync: bool) -> Result<Self> {
         Self::new_with_transparency(gfx, surface, width, height, vsync, true)
     }
 
@@ -178,9 +172,9 @@ impl Presenter {
             ]
         };
         let composite = composite_modes
-        .into_iter()
-        .find(|c| caps.supported_composite_alpha.contains(*c))
-        .unwrap_or(vk::CompositeAlphaFlagsKHR::OPAQUE);
+            .into_iter()
+            .find(|c| caps.supported_composite_alpha.contains(*c))
+            .unwrap_or(vk::CompositeAlphaFlagsKHR::OPAQUE);
 
         let old = self.swapchain;
         let info = vk::SwapchainCreateInfoKHR::default()

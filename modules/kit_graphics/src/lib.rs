@@ -267,9 +267,13 @@ impl Gfx {
             && rt_features.ray_tracing_pipeline == vk::TRUE
             && as_features.acceleration_structure == vk::TRUE
             && bda_features.buffer_device_address == vk::TRUE;
-        let (ray_tracing_scratch_alignment, ray_tracing_shader_group_handle_size,
-            ray_tracing_shader_group_handle_alignment, ray_tracing_shader_group_base_alignment,
-            ray_tracing_max_recursion_depth) = if ray_tracing {
+        let (
+            ray_tracing_scratch_alignment,
+            ray_tracing_shader_group_handle_size,
+            ray_tracing_shader_group_handle_alignment,
+            ray_tracing_shader_group_base_alignment,
+            ray_tracing_max_recursion_depth,
+        ) = if ray_tracing {
             let mut rt_properties = vk::PhysicalDeviceAccelerationStructurePropertiesKHR::default();
             let mut pipeline_properties = vk::PhysicalDeviceRayTracingPipelinePropertiesKHR::default();
             let mut properties2 = vk::PhysicalDeviceProperties2::default()
@@ -299,12 +303,12 @@ impl Gfx {
             .fill_mode_non_solid(supported.fill_mode_non_solid == vk::TRUE)
             .sampler_anisotropy(supported.sampler_anisotropy == vk::TRUE);
         let mut v13 = vk::PhysicalDeviceVulkan13Features::default().dynamic_rendering(true);
-        let mut enabled_rt = vk::PhysicalDeviceRayTracingPipelineFeaturesKHR::default()
-            .ray_tracing_pipeline(ray_tracing);
-        let mut enabled_as = vk::PhysicalDeviceAccelerationStructureFeaturesKHR::default()
-            .acceleration_structure(ray_tracing);
-        let mut enabled_bda = vk::PhysicalDeviceBufferDeviceAddressFeatures::default()
-            .buffer_device_address(ray_tracing);
+        let mut enabled_rt =
+            vk::PhysicalDeviceRayTracingPipelineFeaturesKHR::default().ray_tracing_pipeline(ray_tracing);
+        let mut enabled_as =
+            vk::PhysicalDeviceAccelerationStructureFeaturesKHR::default().acceleration_structure(ray_tracing);
+        let mut enabled_bda =
+            vk::PhysicalDeviceBufferDeviceAddressFeatures::default().buffer_device_address(ray_tracing);
         let priorities = [1.0f32];
         let queue_info =
             [vk::DeviceQueueCreateInfo::default().queue_family_index(queue_family).queue_priorities(&priorities)];

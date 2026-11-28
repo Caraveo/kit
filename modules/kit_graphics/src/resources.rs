@@ -64,11 +64,7 @@ impl Buffer {
 
     /// Device address for buffers created with `SHADER_DEVICE_ADDRESS` usage.
     pub fn device_address(&self, gfx: &Gfx) -> vk::DeviceAddress {
-        unsafe {
-            gfx.device.get_buffer_device_address(
-                &vk::BufferDeviceAddressInfo::default().buffer(self.buffer),
-            )
-        }
+        unsafe { gfx.device.get_buffer_device_address(&vk::BufferDeviceAddressInfo::default().buffer(self.buffer)) }
     }
 
     /// Create a device-local buffer filled with `data` (uploaded through a staging buffer).

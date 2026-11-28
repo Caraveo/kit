@@ -193,6 +193,7 @@ pub const WATER_REFLECTION_PARAMS_BINDING: u32 = 1;
 pub const WATER_REFLECTION_OUTPUT_BINDING: u32 = 2;
 pub const WATER_REFLECTION_MATERIALS_BINDING: u32 = 3;
 pub const WATER_REFLECTION_ENVIRONMENT_BINDING: u32 = 4;
+pub const WATER_REFLECTION_LIGHTS_BINDING: u32 = 5;
 pub const WATER_RADIANCE_FORMAT: vk::Format = vk::Format::R16G16B16A16_SFLOAT;
 
 /// Non-owning output contract between the optional RT dispatch and a water
@@ -214,6 +215,26 @@ pub struct WaterReflectionParams {
     pub water_normal: [f32; 4],
     pub viewport: [f32; 4],
     pub inv_view_proj: [[f32; 4]; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+pub struct WaterMaterial {
+    pub radiance: [f32; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+pub struct WaterEnvironment {
+    pub radiance: [f32; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+pub struct WaterLight {
+    pub position_range: [f32; 4],
+    pub direction_kind: [f32; 4],
+    pub color: [f32; 4],
 }
 
 /// Compile the in-repository water RT shader trio to SPIR-V.
