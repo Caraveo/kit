@@ -640,3 +640,87 @@ fn grass_material_draws_blades_and_discards_gaps() {
     image.destroy(&gfx);
     renderer.destroy(&gfx);
 }
+
+#[test]
+fn directional_and_spot_lights_cast_shadows_without_post_processing() {
+    use kit_gamesys::{Light, LightKind, Terrain};
+
+    let Ok(gfx) = Gfx::new(None, "kit surface shadow test") else {
+        eprintln!("no Vulkan device: skipped");
+        return;
+    };
+    let mut renderer = Renderer::new(&gfx).unwrap();
+    let mut world = World::new();
+    let floor = kit_scene::spawn_node(&mut world, "Floor", Transform::IDENTITY);
+    world.insert(floor, Terrain::flat(12.0, 9));
+    let cube = kit_scene::spawn_node(&mut world, "Caster", Transform::from_xyz(0.0, 2.0, 0.0));
+    world.insert(cube, Model::default());
+    let mut aim = Transform::from_xyz(-4.0, 8.0, 0.0);
+    aim.look_at(Vec3::ZERO, Vec3::Z);
+    let lamp = kit_scene::spawn_node(&mut world, "Lamp", aim);
+    world.insert(lamp, Light::default());
+    kit_scene::propagate_transforms(&mut world);
+
+    let mut view = view(true);
+    view.camera_pos = Vec3::Y * 12.0;
+    view.view = glam::camera::rh::view::look_at_mat4(view.camera_pos, Vec3::ZERO, Vec3::NEG_Z);
+    view.lighting = true;
+    view.post = false;
+    view.grid = None;
+    let extent = vk::Extent2D { width: 128, height: 128 };
+    let format = vk::Format::R8G8B8A8_UNORM;
+    let mut image = Image::new(
+        &gfx,
+        extent,
+        format,
+        vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::TRANSFER_SRC,
+        vk::SampleCountFlags::TYPE_1,
+        "surface shadow target",
+    )
+    .unwrap();
+    let target = Target { image: image.image, view: image.view, extent, format };
+    let mut frame = 0;
+    let mut render = |renderer: &mut Renderer, world: &World| {
+        renderer.prepare(&gfx, world);
+        let mut result = Ok(());
+        gfx.one_shot(|cmd| {
+            gfx.image_barrier(
+                cmd,
+                image.image,
+                vk::ImageAspectFlags::COLOR,
+                vk::ImageLayout::UNDEFINED,
+                vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL,
+                (vk::PipelineStageFlags::TOP_OF_PIPE, vk::AccessFlags::empty()),
+                (vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT, vk::AccessFlags::COLOR_ATTACHMENT_WRITE),
+            );
+            result = renderer.render(&gfx, cmd, frame, &target, &view, world);
+        })
+        .unwrap();
+        frame += 1;
+        result.unwrap();
+        image.read_back(&gfx, vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL).unwrap()
+    };
+    for kind in [LightKind::Directional, LightKind::Spot] {
+        {
+            let mut light = world.get_mut::<Light>(lamp).unwrap();
+            light.kind = kind;
+            light.range = 20.0;
+            light.cast_shadows = false;
+        }
+        let lit = render(&mut renderer, &world);
+        world.get_mut::<Light>(lamp).unwrap().cast_shadows = true;
+        let shadowed = render(&mut renderer, &world);
+        let darker_floor_pixels = (72..87)
+            .flat_map(|x| (58..70).map(move |y| (y * 128 + x) * 4 + 1))
+            .filter(|&i| lit[i].saturating_sub(shadowed[i]) > 30)
+            .count();
+        assert!(darker_floor_pixels > 8, "{kind:?} did not darken the terrain behind the cube");
+    }
+    world.get_mut::<Light>(lamp).unwrap().kind = LightKind::Point;
+    let point = render(&mut renderer, &world);
+    world.get_mut::<Light>(lamp).unwrap().intensity = 0.0;
+    let ambient = render(&mut renderer, &world);
+    assert!(point.chunks_exact(4).zip(ambient.chunks_exact(4)).any(|(lit, dark)| lit[1] > dark[1] + 30));
+    image.destroy(&gfx);
+    renderer.destroy(&gfx);
+}

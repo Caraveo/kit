@@ -31,6 +31,10 @@ fn instance_layout() -> VertexLayout {
     }
 }
 
+fn geometry_buffer_usage(gfx: &Gfx, usage: vk::BufferUsageFlags) -> vk::BufferUsageFlags {
+    if gfx.caps.ray_tracing { usage | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS } else { usage }
+}
+
 /// The image the renderer draws into. It must be in `COLOR_ATTACHMENT_OPTIMAL`
 /// and stays in that layout.
 #[derive(Clone, Copy, Debug)]
@@ -45,6 +49,7 @@ struct GpuMesh {
     vertices: Buffer,
     indices: Buffer,
     count: u32,
+    vertices_count: u32,
 }
 
 struct ImportedMesh {
@@ -56,16 +61,26 @@ impl ImportedMesh {
     fn load(gfx: &Gfx, resources: &Resources, path: &str) -> Result<Self> {
         let mut geometry = ImportedGeometry::load(resources, path)?;
         let data = std::mem::take(&mut geometry.data);
-        let mut vertices =
-            Buffer::with_data(gfx, vk::BufferUsageFlags::VERTEX_BUFFER, &data.vertices, "imported mesh")?;
-        let indices = match Buffer::with_data(gfx, vk::BufferUsageFlags::INDEX_BUFFER, &data.indices, "imported mesh") {
+        let mut vertices = Buffer::with_data(
+            gfx,
+            geometry_buffer_usage(gfx, vk::BufferUsageFlags::VERTEX_BUFFER),
+            &data.vertices,
+            "imported mesh",
+        )?;
+        let indices = match Buffer::with_data(
+            gfx,
+            geometry_buffer_usage(gfx, vk::BufferUsageFlags::INDEX_BUFFER),
+            &data.indices,
+            "imported mesh",
+        ) {
             Ok(indices) => indices,
             Err(error) => {
                 vertices.destroy(gfx);
                 return Err(error);
             }
         };
-        let mesh = GpuMesh { vertices, indices, count: data.indices.len() as u32 };
+        let mesh =
+            GpuMesh { vertices, indices, count: data.indices.len() as u32, vertices_count: data.vertices.len() as u32 };
         Ok(Self { mesh, geometry })
     }
 }
@@ -155,6 +170,10 @@ pub struct Renderer {
     water_rt_sets: Vec<vk::DescriptorSet>,
     water_radiance_target: Option<kit_radiance::WaterRadianceTarget>,
     water_radiance_initialized: bool,
+    /// CPU scene snapshot used to decide whether an RT dispatch is complete.
+    /// GPU resources are optional; raster remains the safe default.
+    ray_scene: Option<kit_radiance::Scene>,
+    ray_acceleration: Option<kit_radiance::AccelerationStructures>,
     /// Post-processing resources (created the first time a volume is active).
     post: Option<post::PostGpu>,
     shadow: Option<post::ShadowGpu>,
@@ -360,17 +379,18 @@ impl Renderer {
                     GpuMesh {
                         vertices: Buffer::with_data(
                             gfx,
-                            vk::BufferUsageFlags::VERTEX_BUFFER,
+                            geometry_buffer_usage(gfx, vk::BufferUsageFlags::VERTEX_BUFFER),
                             &data.vertices,
                             kind.label(),
                         )?,
                         indices: Buffer::with_data(
                             gfx,
-                            vk::BufferUsageFlags::INDEX_BUFFER,
+                            geometry_buffer_usage(gfx, vk::BufferUsageFlags::INDEX_BUFFER),
                             &data.indices,
                             kind.label(),
                         )?,
                         count: data.indices.len() as u32,
+                        vertices_count: data.vertices.len() as u32,
                     },
                 );
             }
@@ -381,6 +401,8 @@ impl Renderer {
                 water_rt_sets: Vec::new(),
                 water_radiance_target: None,
                 water_radiance_initialized: false,
+                ray_scene: None,
+                ray_acceleration: None,
                 post: None,
                 shadow: None,
                 ui: None,
@@ -755,10 +777,17 @@ impl Renderer {
     /// Load (or hot-reload) textures referenced by the world. Call outside of
     /// command recording; uploads are synchronous.
     pub fn prepare(&mut self, gfx: &Gfx, world: &World) {
+        self.ray_scene = Some(kit_radiance::extract_scene(world, glam::Vec4::ZERO));
         self.prepare_terrains(gfx, world);
         self.prepare_grass_heights(gfx, world);
         self.prepare_deformed(gfx, world);
+        self.prepare_ray_acceleration(gfx, world);
         let Some(res) = world.try_resource::<Resources>().map(|r| r.clone()) else {
+            self.ray_scene = None;
+            if let Some(mut acceleration) = self.ray_acceleration.take() {
+                acceleration.destroy(gfx);
+            }
+            self.ray_acceleration = None;
             if !self.material_shaders.is_empty() {
                 gfx.wait_idle();
                 for (_, mut material) in self.material_shaders.drain() {
@@ -831,6 +860,77 @@ impl Renderer {
                 }
             }
         }
+    }
+
+    fn prepare_ray_acceleration(&mut self, gfx: &Gfx, world: &World) {
+        if let Some(mut old) = self.ray_acceleration.take() {
+            old.destroy(gfx);
+        }
+        if !self.ray_tracing_available()
+            || !self.ray_scene.as_ref().is_some_and(kit_radiance::Scene::ready_for_hardware)
+        {
+            return;
+        }
+        let mut acceleration = match kit_radiance::AccelerationStructures::new(gfx) {
+            Ok(acceleration) => acceleration,
+            Err(error) => {
+                log::warn!("ray scene disabled: {error:#}");
+                return;
+            }
+        };
+        let mut geometries = Vec::new();
+        let mut transforms = Vec::new();
+        let instance_transform = |matrix: glam::Mat4| {
+            let m = matrix.to_cols_array_2d();
+            [
+                [m[0][0], m[1][0], m[2][0], m[3][0]],
+                [m[0][1], m[1][1], m[2][1], m[3][1]],
+                [m[0][2], m[1][2], m[2][2], m[3][2]],
+            ]
+        };
+        for mesh in self.meshes.values() {
+            if mesh.count < 3 || mesh.vertices_count == 0 {
+                continue;
+            }
+            geometries.push(kit_radiance::TriangleGeometry::from_buffers(
+                gfx,
+                &mesh.vertices,
+                std::mem::size_of::<Vertex>() as u64,
+                mesh.vertices_count - 1,
+                &mesh.indices,
+                mesh.count / 3,
+            ));
+            transforms.push(instance_transform(glam::Mat4::IDENTITY));
+        }
+        if let Some(terrains) = world.storage::<Terrain>() {
+            for (entity, _) in terrains.iter().filter(|(entity, _)| kit_scene::is_active(world, *entity)) {
+                let Some((_, mesh)) = self.terrains.get(&entity) else { continue };
+                if mesh.count < 3 || mesh.vertices_count == 0 {
+                    continue;
+                }
+                geometries.push(kit_radiance::TriangleGeometry::from_buffers(
+                    gfx,
+                    &mesh.vertices,
+                    std::mem::size_of::<TerrainVertex>() as u64,
+                    mesh.vertices_count - 1,
+                    &mesh.indices,
+                    mesh.count / 3,
+                ));
+                let transform = world.get::<kit_scene::GlobalTransform>(entity).map(|g| g.0).unwrap_or_default();
+                transforms.push(instance_transform(transform));
+            }
+        }
+        if geometries.is_empty()
+            || acceleration
+                .build_blases(gfx, &geometries)
+                .and_then(|_| acceleration.build_tlas(gfx, &transforms))
+                .is_err()
+        {
+            acceleration.destroy(gfx);
+            log::warn!("ray scene disabled: acceleration structures could not be built");
+            return;
+        }
+        self.ray_acceleration = Some(acceleration);
     }
 
     fn prepare_material_shaders(&mut self, gfx: &Gfx, world: &World, resources: &Resources) {
@@ -1088,13 +1188,29 @@ impl Renderer {
             let colored = mesh.colored_vertices();
             let built = (|| -> Result<GpuMesh> {
                 let vertices = match &colored {
-                    Some(c) => Buffer::with_data(gfx, vk::BufferUsageFlags::VERTEX_BUFFER, c, "deformed")?,
-                    None => Buffer::with_data(gfx, vk::BufferUsageFlags::VERTEX_BUFFER, &mesh.vertices, "deformed")?,
+                    Some(c) => Buffer::with_data(
+                        gfx,
+                        geometry_buffer_usage(gfx, vk::BufferUsageFlags::VERTEX_BUFFER),
+                        c,
+                        "deformed",
+                    )?,
+                    None => Buffer::with_data(
+                        gfx,
+                        geometry_buffer_usage(gfx, vk::BufferUsageFlags::VERTEX_BUFFER),
+                        &mesh.vertices,
+                        "deformed",
+                    )?,
                 };
                 Ok(GpuMesh {
                     vertices,
-                    indices: Buffer::with_data(gfx, vk::BufferUsageFlags::INDEX_BUFFER, &indices, "deformed")?,
+                    indices: Buffer::with_data(
+                        gfx,
+                        geometry_buffer_usage(gfx, vk::BufferUsageFlags::INDEX_BUFFER),
+                        &indices,
+                        "deformed",
+                    )?,
                     count: indices.len() as u32,
+                    vertices_count: mesh.vertices.len() as u32,
                 })
             })();
             match built {
@@ -1137,9 +1253,20 @@ impl Renderer {
             let data = terrain_mesh(&t);
             let mesh = (|| -> Result<GpuMesh> {
                 Ok(GpuMesh {
-                    vertices: Buffer::with_data(gfx, vk::BufferUsageFlags::VERTEX_BUFFER, &data.0, "terrain")?,
-                    indices: Buffer::with_data(gfx, vk::BufferUsageFlags::INDEX_BUFFER, &data.1, "terrain")?,
+                    vertices: Buffer::with_data(
+                        gfx,
+                        geometry_buffer_usage(gfx, vk::BufferUsageFlags::VERTEX_BUFFER),
+                        &data.0,
+                        "terrain",
+                    )?,
+                    indices: Buffer::with_data(
+                        gfx,
+                        geometry_buffer_usage(gfx, vk::BufferUsageFlags::INDEX_BUFFER),
+                        &data.1,
+                        "terrain",
+                    )?,
                     count: data.1.len() as u32,
+                    vertices_count: data.0.len() as u32,
                 })
             })();
             match mesh {
@@ -1297,7 +1424,10 @@ impl Renderer {
         self.prepare_terrain_grass_pipelines(gfx, world, target.format);
         let resources = world.try_resource::<Resources>();
         let mut list = draw::draw_list(world, view, |asset| resources.as_ref().and_then(|r| self.imported(r, asset)));
-        let water_radiance_enabled = self.water_rt.is_some()
+        let water_radiance_enabled = self.ray_tracing_available()
+            && self.ray_scene.as_ref().is_some_and(kit_radiance::Scene::ready_for_hardware)
+            && self.ray_acceleration.as_ref().is_some_and(|acceleration| acceleration.tlas().is_some())
+            && self.water_rt.is_some()
             && !self.water_rt_sets.is_empty()
             && self.water_radiance_target.is_some_and(|radiance| radiance.extent == target.extent);
         if water_radiance_enabled {
@@ -1653,33 +1783,41 @@ impl Renderer {
 
             if has_water {
                 device.cmd_end_rendering(cmd);
-                if let Some(pipeline) = &self.water_rt {
-                    if !self.water_rt_sets.is_empty() {
-                        if self.water_radiance_initialized {
-                            if let Some(radiance) = self.water_radiance_target.filter(|r| r.extent == target.extent) {
-                                gfx.image_barrier(
-                                    cmd,
-                                    radiance.image,
-                                    vk::ImageAspectFlags::COLOR,
-                                    vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
-                                    vk::ImageLayout::GENERAL,
-                                    (vk::PipelineStageFlags::FRAGMENT_SHADER, vk::AccessFlags::SHADER_READ),
-                                    (vk::PipelineStageFlags::RAY_TRACING_SHADER_KHR, vk::AccessFlags::SHADER_WRITE),
-                                );
+                if water_radiance_enabled {
+                    if let Some(pipeline) = &self.water_rt {
+                        if !self.water_rt_sets.is_empty() {
+                            if self.water_radiance_initialized {
+                                if let Some(radiance) = self.water_radiance_target.filter(|r| r.extent == target.extent)
+                                {
+                                    gfx.image_barrier(
+                                        cmd,
+                                        radiance.image,
+                                        vk::ImageAspectFlags::COLOR,
+                                        vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+                                        vk::ImageLayout::GENERAL,
+                                        (vk::PipelineStageFlags::FRAGMENT_SHADER, vk::AccessFlags::SHADER_READ),
+                                        (vk::PipelineStageFlags::RAY_TRACING_SHADER_KHR, vk::AccessFlags::SHADER_WRITE),
+                                    );
+                                }
                             }
-                        }
-                        pipeline.dispatch(cmd, &self.water_rt_sets, target.extent.width, target.extent.height);
-                        if let Some(radiance) = self.water_radiance_target.filter(|r| r.extent == target.extent) {
-                            gfx.image_barrier(
-                                cmd,
-                                radiance.image,
-                                vk::ImageAspectFlags::COLOR,
-                                vk::ImageLayout::GENERAL,
-                                vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
-                                (vk::PipelineStageFlags::RAY_TRACING_SHADER_KHR, vk::AccessFlags::SHADER_WRITE),
-                                (vk::PipelineStageFlags::FRAGMENT_SHADER, vk::AccessFlags::SHADER_READ),
-                            );
-                            water_radiance_written = true;
+                            let dispatched = pipeline
+                                .dispatch(cmd, &self.water_rt_sets, target.extent.width, target.extent.height)
+                                .is_ok();
+                            if dispatched {
+                                if let Some(radiance) = self.water_radiance_target.filter(|r| r.extent == target.extent)
+                                {
+                                    gfx.image_barrier(
+                                        cmd,
+                                        radiance.image,
+                                        vk::ImageAspectFlags::COLOR,
+                                        vk::ImageLayout::GENERAL,
+                                        vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+                                        (vk::PipelineStageFlags::RAY_TRACING_SHADER_KHR, vk::AccessFlags::SHADER_WRITE),
+                                        (vk::PipelineStageFlags::FRAGMENT_SHADER, vk::AccessFlags::SHADER_READ),
+                                    );
+                                    water_radiance_written = true;
+                                }
+                            }
                         }
                     }
                 }
@@ -1765,6 +1903,9 @@ impl Renderer {
 
     pub fn destroy(&mut self, gfx: &Gfx) {
         gfx.wait_idle();
+        if let Some(mut acceleration) = self.ray_acceleration.take() {
+            acceleration.destroy(gfx);
+        }
         if let Some(mut pipeline) = self.water_rt.take() {
             pipeline.destroy(gfx);
         }

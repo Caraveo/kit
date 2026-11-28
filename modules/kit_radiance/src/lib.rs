@@ -6,7 +6,11 @@
 
 use anyhow::{Result, bail};
 use bytemuck::{Pod, Zeroable};
+use glam::{Mat4, Vec3, Vec4};
+use kit_ecs::{Entity, World};
+use kit_gamesys::{LightKind, Model, Terrain};
 use kit_graphics::{Buffer, Gfx, MemoryLocation, ash, vk};
+use kit_scene::GlobalTransform;
 use std::mem::size_of;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -37,6 +41,129 @@ pub enum GeometryKind {
     Character,
     Building,
     Environment,
+}
+
+/// CPU-side description of the scene consumed by the optional RT backend.
+/// Keeping this independent of Vulkan lets the renderer safely decide whether
+/// a complete GPU scene can be built, instead of dispatching an empty pass.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SceneGeometry {
+    pub entity: Entity,
+    pub kind: GeometryKind,
+    pub transform: Mat4,
+    pub material: Vec4,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SceneLight {
+    pub entity: Entity,
+    pub kind: LightKind,
+    pub position: Vec3,
+    pub direction: Vec3,
+    pub color: Vec3,
+    pub range: f32,
+    pub cast_rays: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Scene {
+    pub geometry: Vec<SceneGeometry>,
+    pub lights: Vec<SceneLight>,
+    pub environment: Vec4,
+}
+
+impl Scene {
+    pub fn ray_lights(&self) -> impl Iterator<Item = &SceneLight> {
+        self.lights.iter().filter(|light| light.cast_rays && light.color.max_element() > 0.0)
+    }
+
+    pub fn ready_for_hardware(&self) -> bool {
+        !self.geometry.is_empty()
+    }
+}
+
+/// Extract the world resources needed to build RT acceleration structures.
+/// This deliberately uses the same active/disabled filtering as the raster
+/// renderer and never includes transparent water as an occluder.
+pub fn extract_scene(world: &World, environment: Vec4) -> Scene {
+    let mut geometry = Vec::new();
+    if let Some(models) = world.storage::<Model>() {
+        for (entity, model) in models.iter() {
+            if !model.visible
+                || model.color.w <= 0.0
+                || !kit_scene::is_active(world, entity)
+                || kit_gamesys::feature_disabled(world, entity, "Model")
+            {
+                continue;
+            }
+            let transform = world.get::<GlobalTransform>(entity).map(|g| g.0).unwrap_or(Mat4::IDENTITY);
+            if transform.is_finite() && transform.determinant().abs() > 1e-10 {
+                geometry.push(SceneGeometry {
+                    entity,
+                    kind: if model.mesh_asset.is_empty() { GeometryKind::Environment } else { GeometryKind::Building },
+                    transform,
+                    material: model.color,
+                });
+            }
+        }
+    }
+    if let Some(terrains) = world.storage::<Terrain>() {
+        for (entity, terrain) in terrains.iter() {
+            if !kit_scene::is_active(world, entity)
+                || kit_gamesys::feature_disabled(world, entity, "Terrain")
+                || terrain.resolution < 2
+            {
+                continue;
+            }
+            let transform = world.get::<GlobalTransform>(entity).map(|g| g.0).unwrap_or(Mat4::IDENTITY);
+            if transform.is_finite() && transform.determinant().abs() > 1e-10 {
+                geometry.push(SceneGeometry { entity, kind: GeometryKind::Terrain, transform, material: Vec4::ONE });
+            }
+        }
+    }
+    let lights = kit_light_scene(world);
+    Scene { geometry, lights, environment }
+}
+
+fn kit_light_scene(world: &World) -> Vec<SceneLight> {
+    let Some(lights) = world.storage::<kit_gamesys::Light>() else { return Vec::new() };
+    lights
+        .iter()
+        .filter_map(|(entity, light)| {
+            if !kit_scene::is_active(world, entity) || kit_gamesys::feature_disabled(world, entity, "Light") {
+                return None;
+            }
+            let transform = world.get::<GlobalTransform>(entity).map(|g| g.0).unwrap_or(Mat4::IDENTITY);
+            Some(SceneLight {
+                entity,
+                kind: light.kind,
+                position: transform.w_axis.truncate(),
+                direction: transform.transform_vector3(Vec3::NEG_Z).normalize_or(Vec3::NEG_Z),
+                color: light.color * light.intensity.max(0.0),
+                range: light.range.max(0.1),
+                cast_rays: light.cast_rays,
+            })
+        })
+        .collect()
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RenderPath {
+    HardwareRayTracing,
+    RasterFallback,
+}
+
+pub fn select_render_path(capabilities: Capabilities, scene: Option<&Scene>, resources_ready: bool) -> RenderPath {
+    if capabilities.hardware_pipeline
+        && capabilities.acceleration_structure
+        && capabilities.buffer_device_address
+        && resources_ready
+        && scene.is_some_and(Scene::ready_for_hardware)
+    {
+        RenderPath::HardwareRayTracing
+    } else {
+        RenderPath::RasterFallback
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -316,7 +443,16 @@ impl Pipeline {
 
     /// Record a ray dispatch. Descriptor set contents are shader-defined and
     /// must include a TLAS binding when the supplied shaders use one.
-    pub fn dispatch(&self, cmd: vk::CommandBuffer, descriptor_sets: &[vk::DescriptorSet], width: u32, height: u32) {
+    pub fn dispatch(
+        &self,
+        cmd: vk::CommandBuffer,
+        descriptor_sets: &[vk::DescriptorSet],
+        width: u32,
+        height: u32,
+    ) -> Result<()> {
+        if descriptor_sets.is_empty() || width == 0 || height == 0 {
+            bail!("ray dispatch has incomplete descriptors or extent")
+        }
         unsafe {
             self.device.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::RAY_TRACING_KHR, self.pipeline);
             self.device.cmd_bind_descriptor_sets(
@@ -329,6 +465,7 @@ impl Pipeline {
             );
             self.loader.cmd_trace_rays(cmd, &self.raygen, &self.miss, &self.hit, &Default::default(), width, height, 1);
         }
+        Ok(())
     }
 
     pub fn destroy(&mut self, gfx: &Gfx) {
@@ -688,6 +825,9 @@ impl Backend {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use kit_core::App;
+    use kit_gamesys::{GameSysModule, Light};
+    use kit_scene::{SceneModule, Transform, spawn_node};
 
     #[test]
     fn default_water_reflection_is_stable() {
@@ -700,5 +840,47 @@ mod tests {
         assert_eq!(shaders.raygen[0], 0x0723_0203);
         assert_eq!(shaders.miss[0], 0x0723_0203);
         assert_eq!(shaders.closest_hit[0], 0x0723_0203);
+    }
+
+    #[test]
+    fn fallback_is_selected_for_incomplete_resources() {
+        let caps = Capabilities { hardware_pipeline: true, acceleration_structure: true, buffer_device_address: true };
+        assert_eq!(select_render_path(caps, None, true), RenderPath::RasterFallback);
+        assert_eq!(
+            select_render_path(
+                caps,
+                Some(&Scene { geometry: Vec::new(), lights: Vec::new(), environment: Vec4::ONE }),
+                true
+            ),
+            RenderPath::RasterFallback
+        );
+        let scene = Scene {
+            geometry: vec![SceneGeometry {
+                entity: Entity::from_bits(1),
+                kind: GeometryKind::Environment,
+                transform: Mat4::IDENTITY,
+                material: Vec4::ONE,
+            }],
+            lights: Vec::new(),
+            environment: Vec4::ONE,
+        };
+        assert_eq!(select_render_path(caps, Some(&scene), false), RenderPath::RasterFallback);
+        assert_eq!(select_render_path(caps, Some(&scene), true), RenderPath::HardwareRayTracing);
+    }
+
+    #[test]
+    fn scene_extraction_filters_disabled_geometry_and_selects_ray_lights() {
+        let mut app = App::new();
+        app.add_module(SceneModule).add_module(GameSysModule);
+        let model = spawn_node(&mut app.world, "model", Transform::IDENTITY);
+        app.world.insert(model, Model::default());
+        let light = spawn_node(&mut app.world, "light", Transform::IDENTITY);
+        app.world.insert(light, Light { cast_rays: true, ..Light::default() });
+        let scene = extract_scene(&app.world, Vec4::splat(0.2));
+        assert_eq!(scene.geometry.len(), 1);
+        assert_eq!(scene.ray_lights().count(), 1);
+        app.world.insert(model, kit_gamesys::DisabledFeatures(vec!["Model".into()]));
+        let scene = extract_scene(&app.world, Vec4::splat(0.2));
+        assert!(scene.geometry.is_empty());
     }
 }

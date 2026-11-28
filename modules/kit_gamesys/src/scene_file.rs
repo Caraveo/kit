@@ -1,8 +1,8 @@
 //! `.kscene` files: a JSON list of entities with their components.
 
 use crate::{
-    AudioSource, Camera, Collider, Diagram, FogEmitter, InterfaceAttachment, Light, Model, ParticleEmitter, PathFollow, PostVolume,
-    RigidBody, Script, Sprite, Terrain,
+    AudioSource, Camera, Collider, Diagram, FogEmitter, InterfaceAttachment, Light, Model, ParticleEmitter, PathFollow,
+    PostVolume, RigidBody, Script, Sprite, Terrain,
 };
 use anyhow::{Context, Result, bail};
 use kit_ecs::{Entity, World};

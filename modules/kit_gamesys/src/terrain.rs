@@ -202,12 +202,17 @@ impl Terrain {
 
     /// Fill with rolling hills: fractal value noise.
     pub fn generate(&mut self, seed: u32, height: f32, roughness: f32) {
+        self.generate_at(seed, height, roughness, Vec2::ZERO);
+    }
+
+    /// Fill with rolling hills, starting at an offset in the noise field.
+    pub fn generate_at(&mut self, seed: u32, height: f32, roughness: f32, offset: Vec2) {
         let r = self.resolution;
         let base = 3.0 / self.size.max(1.0) * (self.size / 64.0).sqrt();
         let rough = roughness.clamp(0.0, 1.0);
         for z in 0..r {
             for x in 0..r {
-                let p = Vec2::new(x as f32, z as f32) * self.cell();
+                let p = offset + Vec2::new(x as f32, z as f32) * self.cell();
                 let mut amp = 1.0;
                 let mut freq = base;
                 let mut sum = 0.0;
