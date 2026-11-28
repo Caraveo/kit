@@ -1,8 +1,8 @@
-//! Shared directional-light selection for Kit renderers.
+//! Shared scene-light extraction for Kit renderers.
 
 use glam::Vec3;
-use kit_ecs::{Entity, World};
-use kit_gamesys::Light;
+use kit_ecs::World;
+use kit_gamesys::{Light, LightKind};
 use kit_scene::GlobalTransform;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -17,18 +17,66 @@ impl Default for DirectionalLight {
     }
 }
 
-/// Extract the first active, enabled directional [`Light`].
+/// Maximum number of additional lights evaluated per shaded pixel.
+pub const MAX_LIGHTS: usize = 8;
+
+#[derive(Clone, Copy, Debug)]
+pub struct SceneLight {
+    pub kind: LightKind,
+    pub position: Vec3,
+    pub direction: Vec3,
+    pub color: Vec3,
+    pub range: f32,
+    pub cone_angle: f32,
+    pub cast_shadows: bool,
+    pub cast_rays: bool,
+}
+
+pub fn active_lights(world: &World) -> Vec<SceneLight> {
+    let Some(lights) = world.storage::<Light>() else { return Vec::new() };
+    lights
+        .iter()
+        .filter_map(|(entity, light)| {
+            if !kit_scene::is_active(world, entity) || kit_gamesys::feature_disabled(world, entity, "Light") {
+                return None;
+            }
+            let transform = world.get::<GlobalTransform>(entity).map(|t| t.0).unwrap_or_default();
+            Some(SceneLight {
+                kind: light.kind,
+                position: transform.w_axis.truncate(),
+                direction: transform.transform_vector3(Vec3::NEG_Z).normalize_or(Vec3::NEG_Z),
+                color: light.color * light.intensity.max(0.0),
+                range: light.range.max(0.1),
+                cone_angle: light.cone_angle.clamp(1.0, 170.0),
+                cast_shadows: light.cast_shadows,
+                cast_rays: light.cast_rays,
+            })
+        })
+        .collect()
+}
+
+/// The principal directional light, used by the renderer, water and fog.
+pub fn directional(lights: &[SceneLight]) -> Option<usize> {
+    lights
+        .iter()
+        .position(|l| l.kind == LightKind::Directional && l.cast_shadows && l.color.max_element() > 0.0)
+        .or_else(|| lights.iter().position(|l| l.kind == LightKind::Directional))
+}
+
 pub fn extract(world: &World) -> DirectionalLight {
-    let mut result = DirectionalLight::default();
-    let Some(lights) = world.storage::<Light>() else { return result };
-    let active = |e: Entity| kit_scene::is_active(world, e) && !kit_gamesys::feature_disabled(world, e, "Light");
-    if let Some((entity, light)) = lights.iter().find(|(e, _)| active(*e)) {
-        if let Some(transform) = world.get::<GlobalTransform>(entity) {
-            result.direction = transform.0.transform_vector3(Vec3::NEG_Z).normalize_or(result.direction);
-        }
-        result.color = light.color * light.intensity;
+    let lights = active_lights(world);
+    primary(&lights)
+}
+
+pub fn primary(lights: &[SceneLight]) -> DirectionalLight {
+    if let Some(i) = directional(lights) {
+        let light = lights[i];
+        DirectionalLight { direction: light.direction, color: light.color }
+    } else if lights.is_empty() {
+        DirectionalLight::default()
+    } else {
+        DirectionalLight { color: Vec3::ZERO, ..Default::default() }
     }
-    result
 }
 
 pub const SHADOW_MAP_SIZE: u32 = 2048;

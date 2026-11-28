@@ -13,7 +13,7 @@ Use **＋ New → Object**, the **+** above the object list, or right-click → 
 | Cube, Sphere, Pyramid, Plane, Cylinder, Torus, Quad | A **Model** with that mesh. A new Plane is sized as a 10 × 10 floor. |
 | Sprite | A flat picture (2D). |
 | Camera / Camera (2D) | A perspective or orthographic camera. |
-| Light | A directional light (sun). |
+| Light | A directional sun, point light, or spotlight. |
 
 New objects appear near the center of the view. Duplicate with <kbd>Ctrl</kbd> + <kbd>D</kbd> and delete with <kbd>Del</kbd>.
 
@@ -37,7 +37,13 @@ A picture in the XY plane: **Size** in world units, **Color** (tint and transpar
 Also **Clear** (background color) and **Active**. The game uses the first active camera in the object list.
 
 ### Light
-A directional light shining along the object's forward (−Z) axis: **Color** and **Intensity**. Without any light, Kit uses a default sun.
+Choose a type in the Light inspector. All lights have **Color** and **Intensity**.
+
+- **Directional** lights shine along local −Z across the scene. Use rotation to aim them.
+- **Point (Orb)** lights shine outward from their position. **Range** controls how far they reach.
+- **Spot** lights shine in a cone along local −Z. Adjust **Range** and **Cone** to shape the beam.
+
+Enable **Cast shadows** on a directional or spot light. Desktop Vulkan renders one shadow map per view, prioritizing a shadow-enabled directional light over spotlights. Enable **Cast rays** to include the light in hardware ray-traced lighting when supported; unsupported devices keep the raster fallback. Web exports use the light types without shadow maps. With no active lights, Kit uses a default sun.
 
 ### Script
 Attaches an `.x` script. Pick the **File**, click **Edit** to open it, or click **New script** to create one named after the object. While playing, this section shows the script's live field values. See [Attaching scripts](/scripting/attaching-scripts/).

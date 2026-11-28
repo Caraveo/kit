@@ -8,7 +8,9 @@ use crate::widgets::{self, badge, dock_toggle, ghost, primary};
 use anyhow::Context;
 use egui::{Align, Align2, Color32, CornerRadius, Frame, Id, Key, Layout, Margin, RichText, Sense, Stroke, Ui, Vec2};
 use kit::ecs::Entity;
-use kit::gamesys::{Camera, FogEmitter, FogKind, InterfaceAttachment, Light, MeshKind, Model, Projection, Script, Sprite};
+use kit::gamesys::{
+    Camera, FogEmitter, FogKind, InterfaceAttachment, Light, MeshKind, Model, Projection, Script, Sprite,
+};
 use kit::math::{Vec3, Vec4};
 use kit::scene::{Name, Transform};
 use std::collections::HashSet;
@@ -94,8 +96,7 @@ pub struct UiState {
     pub circuits: crate::circuit_manager::CircuitManager,
     pub circuit_settings: crate::circuit_ui::SettingsWindow,
     pub brush: crate::terrain_tools::Brush,
-    stitch_placing: bool,
-    viewport_menu_pos: Option<egui::Pos2>,
+    viewport_placement: Option<Preset>,
     pub gizmo: crate::move_gizmo::MoveGizmo,
     pub export: crate::export_wizard::ExportWizard,
     pub diagram: crate::diagram_view::DiagramView,
@@ -482,8 +483,7 @@ impl UiState {
             circuits: Default::default(),
             circuit_settings: Default::default(),
             brush: Default::default(),
-            stitch_placing: false,
-            viewport_menu_pos: None,
+            viewport_placement: None,
             gizmo: Default::default(),
             export: Default::default(),
             diagram: Default::default(),
@@ -756,277 +756,278 @@ pub fn draw(root: &mut Ui, ed: &mut Editor, st: &mut UiState, detached: bool) {
     ed.refresh_assets(false);
 
     if !detached {
-    egui::Panel::top("header")
-        .exact_size(64.0)
-        .frame(Frame::NONE.inner_margin(Margin::symmetric(28, 0)).fill(BG()))
-        .show_separator_line(false)
-        .show(root, |ui| header(ui, ed, st));
-
-    egui::Panel::bottom("footer")
-        .exact_size(40.0)
-        .frame(Frame::NONE.inner_margin(Margin::symmetric(28, 0)).fill(BG()))
-        .show_separator_line(false)
-        .show(root, |ui| footer(ui, ed, st));
-
-    {
-        let left_open_before = st.views.left_dock;
-        let mut left_open = left_open_before;
-        egui::Panel::left("hierarchy")
-            .default_size(250.0)
-            .size_range(180.0..=420.0)
-            .resizable(true)
-            .frame(Frame::NONE.inner_margin(Margin { left: 20, right: 6, top: 0, bottom: 8 }).fill(BG()))
+        egui::Panel::top("header")
+            .exact_size(64.0)
+            .frame(Frame::NONE.inner_margin(Margin::symmetric(28, 0)).fill(BG()))
             .show_separator_line(false)
-            .show_collapsible(root, &mut left_open, |ui| {
-                theme_card().show(ui, |ui| {
-                    ui.set_min_size(ui.available_size());
-                    if st.views.hierarchy && st.views.assets {
-                        ui.horizontal(|ui| {
-                            let objects = ui.selectable_label(!st.views.assets_tab, "Objects");
-                            mark(ui, "objects_tab", objects.rect);
-                            if objects.clicked() || objects.dnd_hover_payload::<SoundDrag>().is_some() {
-                                st.views.assets_tab = false;
-                            }
-                            let assets = ui.selectable_label(st.views.assets_tab, "Assets");
-                            mark(ui, "assets_tab", assets.rect);
-                            if assets.clicked() {
-                                st.views.assets_tab = true;
-                            }
-                        });
-                        ui.separator();
-                    }
-                    if st.views.assets && (st.views.assets_tab || !st.views.hierarchy) {
-                        assets(ui, ed, st);
-                    } else if st.views.hierarchy {
-                        if st.interface.is_some() {
-                            interface_hierarchy(ui, st);
-                        } else {
-                            hierarchy(ui, ed, st);
-                        }
-                    }
-                });
-            });
-        st.views.left_dock = left_open;
-        if left_open_before && !st.views.left_dock && !st.has_visible(ed) {
-            st.views.left_dock = true;
-            ed.notify("Keep at least one view open.");
-        }
-    }
+            .show(root, |ui| header(ui, ed, st));
 
-    {
-        let inspector_open_before = st.views.inspector;
-        let mut inspector_open = inspector_open_before;
-        egui::Panel::right("inspector")
-            .default_size(300.0)
-            .size_range(240.0..=520.0)
-            .resizable(true)
-            .frame(Frame::NONE.inner_margin(Margin { left: 6, right: 20, top: 0, bottom: 8 }).fill(BG()))
+        egui::Panel::bottom("footer")
+            .exact_size(40.0)
+            .frame(Frame::NONE.inner_margin(Margin::symmetric(28, 0)).fill(BG()))
             .show_separator_line(false)
-            .show_collapsible(root, &mut inspector_open, |ui| {
-                theme_card().show(ui, |ui| {
-                    ui.set_min_size(ui.available_size());
-                    if st.interface.is_some() {
-                        interface_inspector(ui, ed, st);
-                    } else {
-                        inspector(ui, ed, st.rigg.tool);
-                    }
-                });
-            });
-        st.views.inspector = inspector_open;
-        if inspector_open_before && !st.views.inspector && !st.has_visible(ed) {
-            st.views.inspector = true;
-            ed.notify("Keep at least one view open.");
-        }
-    }
+            .show(root, |ui| footer(ui, ed, st));
 
-    egui::CentralPanel::default()
-        .frame(Frame::NONE.inner_margin(Margin { left: 6, right: 6, top: 0, bottom: 8 }).fill(BG()))
-        .show(root, |ui| {
-            if st.interface.is_none() {
-                // Bottom panels are laid out before the game view.
-                if ed.rex_enabled() {
-                    let rex_open_before = ed.settings.rex;
-                    let mut rex_open = rex_open_before;
-                    egui::Panel::bottom("rex")
-                        .default_size(380.0)
-                        // Leave room for the game view above.
-                        .size_range(230.0..=(ui.available_height() * 0.8).max(240.0))
-                        .resizable(true)
-                        .frame(Frame::NONE.inner_margin(Margin { left: 0, right: 0, top: 8, bottom: 0 }))
-                        .show_separator_line(false)
-                        .show_collapsible(ui, &mut rex_open, |ui| {
-                            theme_card().inner_margin(Margin::symmetric(14, 10)).show(ui, |ui| {
-                                ui.set_min_size(ui.available_size());
-                                crate::rex_panel::show(ui, ed, &mut st.rex);
-                            });
-                        });
-                    ed.settings.rex = rex_open;
-                    if rex_open_before && !ed.settings.rex && !st.has_visible(ed) {
-                        ed.settings.rex = true;
-                        ed.notify("Keep at least one view open.");
-                    }
-                }
-                {
-                    let console_open_before = ed.settings.console;
-                    let mut console_open = console_open_before;
-                    egui::Panel::bottom("console")
-                        .default_size(150.0)
-                        .size_range(80.0..=500.0)
-                        .resizable(true)
-                        .frame(Frame::NONE.inner_margin(Margin { left: 0, right: 0, top: 8, bottom: 0 }))
-                        .show_separator_line(false)
-                        .show_collapsible(ui, &mut console_open, |ui| {
-                            theme_card().inner_margin(Margin::symmetric(14, 10)).show(ui, |ui| {
-                                ui.set_min_size(ui.available_size());
-                                console(ui, ed, st);
-                            });
-                        });
-                    ed.settings.console = console_open;
-                    if console_open_before && !ed.settings.console && !st.has_visible(ed) {
-                        ed.settings.console = true;
-                        ed.notify("Keep at least one view open.");
-                    }
-                }
-                {
-                    if st.center_diagram.is_none() {
-                        let diagram_open_before = ed.settings.diagram;
-                        let mut diagram_open = diagram_open_before;
-                        let diagram_min = if st.views.game { 180.0 } else { 100.0 };
-                        egui::Panel::bottom("diagram")
-                            .default_size(
-                                if st.views.game { ui.available_height() * 0.6 } else { ui.available_height() }
-                                    .max(diagram_min),
-                            )
-                            .size_range(
-                                diagram_min..=if st.views.game {
-                                    ui.available_height() * 0.85
-                                } else {
-                                    ui.available_height()
+        {
+            let left_open_before = st.views.left_dock;
+            let mut left_open = left_open_before;
+            egui::Panel::left("hierarchy")
+                .default_size(250.0)
+                .size_range(180.0..=420.0)
+                .resizable(true)
+                .frame(Frame::NONE.inner_margin(Margin { left: 20, right: 6, top: 0, bottom: 8 }).fill(BG()))
+                .show_separator_line(false)
+                .show_collapsible(root, &mut left_open, |ui| {
+                    theme_card().show(ui, |ui| {
+                        ui.set_min_size(ui.available_size());
+                        if st.views.hierarchy && st.views.assets {
+                            ui.horizontal(|ui| {
+                                let objects = ui.selectable_label(!st.views.assets_tab, "Objects");
+                                mark(ui, "objects_tab", objects.rect);
+                                if objects.clicked() || objects.dnd_hover_payload::<SoundDrag>().is_some() {
+                                    st.views.assets_tab = false;
                                 }
-                                .max(diagram_min),
-                            )
+                                let assets = ui.selectable_label(st.views.assets_tab, "Assets");
+                                mark(ui, "assets_tab", assets.rect);
+                                if assets.clicked() {
+                                    st.views.assets_tab = true;
+                                }
+                            });
+                            ui.separator();
+                        }
+                        if st.views.assets && (st.views.assets_tab || !st.views.hierarchy) {
+                            assets(ui, ed, st);
+                        } else if st.views.hierarchy {
+                            if st.interface.is_some() {
+                                interface_hierarchy(ui, st);
+                            } else {
+                                hierarchy(ui, ed, st);
+                            }
+                        }
+                    });
+                });
+            st.views.left_dock = left_open;
+            if left_open_before && !st.views.left_dock && !st.has_visible(ed) {
+                st.views.left_dock = true;
+                ed.notify("Keep at least one view open.");
+            }
+        }
+
+        {
+            let inspector_open_before = st.views.inspector;
+            let mut inspector_open = inspector_open_before;
+            egui::Panel::right("inspector")
+                .default_size(300.0)
+                .size_range(240.0..=520.0)
+                .resizable(true)
+                .frame(Frame::NONE.inner_margin(Margin { left: 6, right: 20, top: 0, bottom: 8 }).fill(BG()))
+                .show_separator_line(false)
+                .show_collapsible(root, &mut inspector_open, |ui| {
+                    theme_card().show(ui, |ui| {
+                        ui.set_min_size(ui.available_size());
+                        if st.interface.is_some() {
+                            interface_inspector(ui, ed, st);
+                        } else {
+                            inspector(ui, ed, st.rigg.tool);
+                        }
+                    });
+                });
+            st.views.inspector = inspector_open;
+            if inspector_open_before && !st.views.inspector && !st.has_visible(ed) {
+                st.views.inspector = true;
+                ed.notify("Keep at least one view open.");
+            }
+        }
+
+        egui::CentralPanel::default()
+            .frame(Frame::NONE.inner_margin(Margin { left: 6, right: 6, top: 0, bottom: 8 }).fill(BG()))
+            .show(root, |ui| {
+                if st.interface.is_none() {
+                    // Bottom panels are laid out before the game view.
+                    if ed.rex_enabled() {
+                        let rex_open_before = ed.settings.rex;
+                        let mut rex_open = rex_open_before;
+                        egui::Panel::bottom("rex")
+                            .default_size(380.0)
+                            // Leave room for the game view above.
+                            .size_range(230.0..=(ui.available_height() * 0.8).max(240.0))
                             .resizable(true)
                             .frame(Frame::NONE.inner_margin(Margin { left: 0, right: 0, top: 8, bottom: 0 }))
                             .show_separator_line(false)
-                            .show_collapsible(ui, &mut diagram_open, |ui| {
-                                theme_card().inner_margin(Margin::symmetric(12, 10)).show(ui, |ui| {
+                            .show_collapsible(ui, &mut rex_open, |ui| {
+                                theme_card().inner_margin(Margin::symmetric(14, 10)).show(ui, |ui| {
                                     ui.set_min_size(ui.available_size());
-                                    diagram_panel(ui, ed, st);
+                                    crate::rex_panel::show(ui, ed, &mut st.rex);
                                 });
                             });
-                        ed.settings.diagram = diagram_open;
-                        if diagram_open_before && !ed.settings.diagram && !st.has_visible(ed) {
-                            ed.settings.diagram = true;
+                        ed.settings.rex = rex_open;
+                        if rex_open_before && !ed.settings.rex && !st.has_visible(ed) {
+                            ed.settings.rex = true;
                             ed.notify("Keep at least one view open.");
                         }
                     }
-                }
-                if let Some(rig) = crate::rigg_mode::target(ed).filter(|_| {
-                    ed.settings.rig
-                        && !ed.playing
-                        && st.rigg.timeline.open
-                        && st.rigg.tool == crate::rigg_mode::RigTool::Pose
-                }) {
-                    egui::Panel::bottom("rig_animation")
-                        .default_size(170.0)
-                        .size_range(130.0..=360.0)
-                        .resizable(true)
-                        .show(ui, |ui| crate::rigg_timeline::show(ui, ed, &mut st.rigg.timeline, rig));
-                }
-            }
-            let game_open_before = st.views.game;
-            let mut game_open = game_open_before;
-            egui::Panel::top("game_view")
-                // Laid out last: the game view always fills the room the panels
-                // below leave (resize those panels to change the split).
-                .exact_size(ui.available_height().max(140.0))
-                .resizable(false)
-                .frame(Frame::NONE)
-                .show_separator_line(false)
-                .show_collapsible(ui, &mut game_open, |ui| {
-                    ui.horizontal(|ui| {
-                        let in_scene = !st.preview_open && st.interface.is_none() && st.center_diagram.is_none();
-                        let game = ui
-                            .selectable_label(in_scene && ed.settings.game_camera, "Game View")
-                            .on_hover_text("What the game's camera sees");
-                        mark(ui, "return_game_view", game.rect);
-                        let scene = ui
-                            .selectable_label(in_scene && !ed.settings.game_camera, "Scene View")
-                            .on_hover_text("The editor: free camera, selection and gizmos (also while playing)");
-                        mark(ui, "scene_view", scene.rect);
-                        for (clicked, game_camera) in [(game.clicked(), true), (scene.clicked(), false)] {
-                            if !clicked {
-                                continue;
-                            }
-                            if st.has_unsaved_interface() {
-                                ed.notify("Save or revert the current interface before returning to the scene.");
-                            } else {
-                                st.close_interface();
-                                st.show_game_view(ed);
-                                ed.settings.game_camera = game_camera;
+                    {
+                        let console_open_before = ed.settings.console;
+                        let mut console_open = console_open_before;
+                        egui::Panel::bottom("console")
+                            .default_size(150.0)
+                            .size_range(80.0..=500.0)
+                            .resizable(true)
+                            .frame(Frame::NONE.inner_margin(Margin { left: 0, right: 0, top: 8, bottom: 0 }))
+                            .show_separator_line(false)
+                            .show_collapsible(ui, &mut console_open, |ui| {
+                                theme_card().inner_margin(Margin::symmetric(14, 10)).show(ui, |ui| {
+                                    ui.set_min_size(ui.available_size());
+                                    console(ui, ed, st);
+                                });
+                            });
+                        ed.settings.console = console_open;
+                        if console_open_before && !ed.settings.console && !st.has_visible(ed) {
+                            ed.settings.console = true;
+                            ed.notify("Keep at least one view open.");
+                        }
+                    }
+                    {
+                        if st.center_diagram.is_none() {
+                            let diagram_open_before = ed.settings.diagram;
+                            let mut diagram_open = diagram_open_before;
+                            let diagram_min = if st.views.game { 180.0 } else { 100.0 };
+                            egui::Panel::bottom("diagram")
+                                .default_size(
+                                    if st.views.game { ui.available_height() * 0.6 } else { ui.available_height() }
+                                        .max(diagram_min),
+                                )
+                                .size_range(
+                                    diagram_min..=if st.views.game {
+                                        ui.available_height() * 0.85
+                                    } else {
+                                        ui.available_height()
+                                    }
+                                    .max(diagram_min),
+                                )
+                                .resizable(true)
+                                .frame(Frame::NONE.inner_margin(Margin { left: 0, right: 0, top: 8, bottom: 0 }))
+                                .show_separator_line(false)
+                                .show_collapsible(ui, &mut diagram_open, |ui| {
+                                    theme_card().inner_margin(Margin::symmetric(12, 10)).show(ui, |ui| {
+                                        ui.set_min_size(ui.available_size());
+                                        diagram_panel(ui, ed, st);
+                                    });
+                                });
+                            ed.settings.diagram = diagram_open;
+                            if diagram_open_before && !ed.settings.diagram && !st.has_visible(ed) {
+                                ed.settings.diagram = true;
+                                ed.notify("Keep at least one view open.");
                             }
                         }
-                        let preview = ui.add_enabled(!ed.playing, egui::Button::selectable(st.preview_open, "Preview"));
-                        mark(ui, "open_preview", preview.rect);
-                        if preview.clicked() && !st.preview_open {
-                            if let Some(path) = st.last_preview.clone().filter(|path| {
-                                ed.project.as_ref().is_some_and(|project| project.resources.exists(path))
-                            }) {
-                                st.preview_asset(ed, &path);
-                            } else {
-                                st.preview_open = true;
-                                st.viewport_focused = false;
-                            }
-                        }
-                        let script_preview = st
-                            .asset_preview
-                            .as_ref()
-                            .filter(|preview| preview.is_script())
-                            .map(|preview| (preview.path.clone(), preview.editing()));
-                        if let Some((path, editing)) = script_preview {
-                            ui.separator();
-                            ui.add(
-                                egui::Label::new(RichText::new(path).color(MUTED()).size(12.0).monospace())
-                                    .truncate(),
-                            );
-                            if ui.selectable_label(editing, "Edit").clicked() {
-                                if let Some(preview) = st.asset_preview.as_mut() {
-                                    preview.set_editing(!editing);
+                    }
+                    if let Some(rig) = crate::rigg_mode::target(ed).filter(|_| {
+                        ed.settings.rig
+                            && !ed.playing
+                            && st.rigg.timeline.open
+                            && st.rigg.tool == crate::rigg_mode::RigTool::Pose
+                    }) {
+                        egui::Panel::bottom("rig_animation")
+                            .default_size(170.0)
+                            .size_range(130.0..=360.0)
+                            .resizable(true)
+                            .show(ui, |ui| crate::rigg_timeline::show(ui, ed, &mut st.rigg.timeline, rig));
+                    }
+                }
+                let game_open_before = st.views.game;
+                let mut game_open = game_open_before;
+                egui::Panel::top("game_view")
+                    // Laid out last: the game view always fills the room the panels
+                    // below leave (resize those panels to change the split).
+                    .exact_size(ui.available_height().max(140.0))
+                    .resizable(false)
+                    .frame(Frame::NONE)
+                    .show_separator_line(false)
+                    .show_collapsible(ui, &mut game_open, |ui| {
+                        ui.horizontal(|ui| {
+                            let in_scene = !st.preview_open && st.interface.is_none() && st.center_diagram.is_none();
+                            let game = ui
+                                .selectable_label(in_scene && ed.settings.game_camera, "Game View")
+                                .on_hover_text("What the game's camera sees");
+                            mark(ui, "return_game_view", game.rect);
+                            let scene = ui
+                                .selectable_label(in_scene && !ed.settings.game_camera, "Scene View")
+                                .on_hover_text("The editor: free camera, selection and gizmos (also while playing)");
+                            mark(ui, "scene_view", scene.rect);
+                            for (clicked, game_camera) in [(game.clicked(), true), (scene.clicked(), false)] {
+                                if !clicked {
+                                    continue;
+                                }
+                                if st.has_unsaved_interface() {
+                                    ed.notify("Save or revert the current interface before returning to the scene.");
+                                } else {
+                                    st.close_interface();
+                                    st.show_game_view(ed);
+                                    ed.settings.game_camera = game_camera;
                                 }
                             }
-                        }
+                            let preview =
+                                ui.add_enabled(!ed.playing, egui::Button::selectable(st.preview_open, "Preview"));
+                            mark(ui, "open_preview", preview.rect);
+                            if preview.clicked() && !st.preview_open {
+                                if let Some(path) = st.last_preview.clone().filter(|path| {
+                                    ed.project.as_ref().is_some_and(|project| project.resources.exists(path))
+                                }) {
+                                    st.preview_asset(ed, &path);
+                                } else {
+                                    st.preview_open = true;
+                                    st.viewport_focused = false;
+                                }
+                            }
+                            let script_preview = st
+                                .asset_preview
+                                .as_ref()
+                                .filter(|preview| preview.is_script())
+                                .map(|preview| (preview.path.clone(), preview.editing()));
+                            if let Some((path, editing)) = script_preview {
+                                ui.separator();
+                                ui.add(
+                                    egui::Label::new(RichText::new(path).color(MUTED()).size(12.0).monospace())
+                                        .truncate(),
+                                );
+                                if ui.selectable_label(editing, "Edit").clicked() {
+                                    if let Some(preview) = st.asset_preview.as_mut() {
+                                        preview.set_editing(!editing);
+                                    }
+                                }
+                            }
+                            if st.center_diagram.is_some() {
+                                ui.label(RichText::new("Diagram View").strong());
+                            } else if !st.preview_open && st.interface.is_some() {
+                                ui.label(RichText::new("Interface").strong());
+                            }
+                            // Cinematics Circuit: at the far right of this row.
+                            crate::cinematic_ui::view_tab(ui, ed);
+                        });
+                        ui.add_space(5.0);
                         if st.center_diagram.is_some() {
-                            ui.label(RichText::new("Diagram View").strong());
-                        } else if !st.preview_open && st.interface.is_some() {
-                            ui.label(RichText::new("Interface").strong());
+                            st.hide_viewport();
+                            diagram_panel(ui, ed, st);
+                        } else if let Some(preview) = st.asset_preview.as_mut() {
+                            preview.show(ui, ed);
+                            st.hide_viewport();
+                        } else if st.preview_open {
+                            st.hide_viewport();
+                            ui.label("Select an asset to preview it here.");
+                        } else {
+                            viewport(ui, ed, st);
                         }
-                        // Cinematics Circuit: at the far right of this row.
-                        crate::cinematic_ui::view_tab(ui, ed);
                     });
-                    ui.add_space(5.0);
-                    if st.center_diagram.is_some() {
-                        st.hide_viewport();
-                        diagram_panel(ui, ed, st);
-                    } else if let Some(preview) = st.asset_preview.as_mut() {
-                        preview.show(ui, ed);
-                        st.hide_viewport();
-                    } else if st.preview_open {
-                        st.hide_viewport();
-                        ui.label("Select an asset to preview it here.");
-                    } else {
-                        viewport(ui, ed, st);
-                    }
-                });
-            st.views.game = game_open;
-            if game_open_before && !st.views.game && !st.has_visible(ed) {
-                st.views.game = true;
-                ed.notify("Keep at least one view open.");
-            }
+                st.views.game = game_open;
+                if game_open_before && !st.views.game && !st.has_visible(ed) {
+                    st.views.game = true;
+                    ed.notify("Keep at least one view open.");
+                }
 
-            if !st.views.game {
-                st.hide_viewport();
-            }
-        });
+                if !st.views.game {
+                    st.hide_viewport();
+                }
+            });
     }
 
     crate::rigg_mode::sync(ed, &mut st.rigg, fit_before, ctx.input(|i| i.pointer.any_down()));
@@ -3612,6 +3613,18 @@ fn components(
         if w.has::<Light>(e) {
             let keep = section(ui, "light", "Light", "☀", true, |ui| {
                 let mut l = *w.get::<Light>(e).unwrap();
+                use kit::gamesys::LightKind;
+                egui::ComboBox::from_id_salt("light_kind")
+                    .selected_text(match l.kind {
+                        LightKind::Directional => "Directional",
+                        LightKind::Point => "Point (Orb)",
+                        LightKind::Spot => "Spot",
+                    })
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut l.kind, LightKind::Directional, "Directional");
+                        ui.selectable_value(&mut l.kind, LightKind::Point, "Point (Orb)");
+                        ui.selectable_value(&mut l.kind, LightKind::Spot, "Spot");
+                    });
                 let mut c = l.color.extend(1.0);
                 color_row(ui, "Color", &mut c);
                 l.color = c.truncate();
@@ -3619,7 +3632,23 @@ fn components(
                     ui.add_sized([62.0, 20.0], egui::Label::new(RichText::new("Intensity").size(12.0).color(LABEL())));
                     ui.add(egui::Slider::new(&mut l.intensity, 0.0..=4.0));
                 });
-                ui.label(RichText::new("Shines along the entity's forward (−Z) axis.").size(11.0).color(MUTED()));
+                if l.kind != LightKind::Directional {
+                    ui.horizontal(|ui| {
+                        ui.label("Range");
+                        ui.add(egui::DragValue::new(&mut l.range).range(0.1..=1000.0).speed(0.1));
+                    });
+                }
+                if l.kind == LightKind::Spot {
+                    ui.horizontal(|ui| {
+                        ui.label("Cone");
+                        ui.add(egui::DragValue::new(&mut l.cone_angle).range(1.0..=170.0).suffix("°"));
+                    });
+                }
+                if l.kind != LightKind::Point {
+                    ui.checkbox(&mut l.cast_shadows, "Cast shadows");
+                }
+                ui.checkbox(&mut l.cast_rays, "Cast rays")
+                    .on_hover_text("Use hardware ray tracing for this light when supported");
                 if *w.get::<Light>(e).unwrap() != l {
                     *w.get_mut::<Light>(e).unwrap() = l;
                 }
@@ -4015,12 +4044,17 @@ fn terrain_section(ui: &mut Ui, ed: &mut Editor, e: Entity) {
         });
         ui.horizontal(|ui| {
             ui.add_space(66.0);
-            if ui.button("⛰ Generate hills").clicked() {
-                t.generate(seed, height, rough);
-            }
-            if ui.button("🎲").on_hover_text("New random seed").clicked() {
+            let generate = ui.button("⛰ Generate hills").clicked();
+            let reseed = ui.button("🎲").on_hover_text("New random seed").clicked();
+            if reseed {
                 seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345) % 100_000;
-                t.generate(seed, height, rough);
+            }
+            if generate || reseed {
+                if linked {
+                    crate::stitched_terrain::regenerate(ed.world(), e, &mut t, seed, height, rough);
+                } else {
+                    t.generate(seed, height, rough);
+                }
             }
             if ui.button("Flatten").clicked() {
                 t.flatten_all(0.0);
@@ -4584,6 +4618,48 @@ fn toggle_rig(ed: &mut Editor) {
     }
 }
 
+fn draw_placement_ghost(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    view: &kit::render::View,
+    preset: Preset,
+    point: Vec3,
+) {
+    let project = |p| crate::canvas::to_screen(view.view_proj(), rect, p);
+    let fill = ACCENT().gamma_multiply(0.24);
+    if matches!(preset, Preset::Mesh(_) | Preset::Sprite) {
+        let kind = match preset {
+            Preset::Mesh(kind) => kind,
+            _ => MeshKind::Quad,
+        };
+        let scale = if kind == MeshKind::Plane { Vec3::new(10.0, 1.0, 10.0) } else { Vec3::ONE };
+        let mesh = kit::render::build_mesh(kind);
+        let positions: Vec<_> = mesh.vertices.iter().map(|v| project(point + Vec3::from(v.pos) * scale)).collect();
+        for triangle in mesh.indices.chunks_exact(3) {
+            if let [Some(a), Some(b), Some(c)] = [triangle[0], triangle[1], triangle[2]].map(|i| positions[i as usize])
+            {
+                painter.add(egui::Shape::convex_polygon(vec![a, b, c], fill, Stroke::NONE));
+            }
+        }
+    } else if preset == Preset::Terrain {
+        let half = kit::gamesys::Terrain::default().size * 0.5;
+        let corners = [(-half, -half), (half, -half), (half, half), (-half, half)];
+        if let [Some(a), Some(b), Some(c), Some(d)] = corners.map(|(x, z)| project(point + Vec3::new(x, 0.0, z))) {
+            painter.add(egui::Shape::convex_polygon(vec![a, b, c, d], fill, Stroke::new(1.0, ACCENT())));
+        }
+    }
+    if let Some(center) = project(point) {
+        painter.circle(center, 7.0, fill, Stroke::new(1.0, ACCENT()));
+        painter.text(
+            center + Vec2::new(0.0, 13.0),
+            Align2::CENTER_TOP,
+            preset.label(),
+            egui::FontId::proportional(12.0),
+            ACCENT_HOVER(),
+        );
+    }
+}
+
 fn viewport(ui: &mut Ui, ed: &mut Editor, st: &mut UiState) {
     let rect = ui.available_rect_before_wrap();
     let resp = ui.allocate_rect(rect, Sense::click_and_drag());
@@ -4591,8 +4667,10 @@ fn viewport(ui: &mut Ui, ed: &mut Editor, st: &mut UiState) {
     let ppp = ui.ctx().pixels_per_point();
     st.viewport_px = [(rect.width() * ppp).round().max(1.0) as u32, (rect.height() * ppp).round().max(1.0) as u32];
 
+    if ed.playing || ed.settings.game_camera || st.interface.is_some() {
+        st.viewport_placement = None;
+    }
     if st.interface.is_some() && !ed.playing {
-        st.stitch_placing = false;
         interface_viewport(ui, ed, st, rect);
         return;
     }
@@ -4630,7 +4708,6 @@ fn viewport(ui: &mut Ui, ed: &mut Editor, st: &mut UiState) {
 
     // Game View while editing: what the game's camera sees, read-only.
     if !ed.playing && ed.settings.game_camera {
-        st.stitch_placing = false;
         let note = if kit::gamesys::active_camera(ed.world()).is_some() {
             "What the game camera sees. Edit in Scene View."
         } else {
@@ -4657,81 +4734,65 @@ fn viewport(ui: &mut Ui, ed: &mut Editor, st: &mut UiState) {
     let using_game_cam = ed.settings.game_camera;
     let aspect = rect.width() / rect.height().max(1.0);
     let editor_view = ed.camera.view(aspect);
-    if ed.playing || using_game_cam {
-        st.stitch_placing = false;
+    if ui.input(|i| i.key_pressed(Key::Escape)) {
+        st.viewport_placement = None;
     }
-    if st.stitch_placing && ui.input(|i| i.key_pressed(Key::Escape)) {
-        st.stitch_placing = false;
-    }
-    if !ed.playing && !using_game_cam && !st.stitch_placing {
-        if resp.clicked_by(egui::PointerButton::Secondary) {
-            st.viewport_menu_pos = resp.interact_pointer_pos();
-        }
+    let placing = st.viewport_placement.is_some();
+    if !ed.playing && !using_game_cam && !placing {
         resp.context_menu(|ui| {
             for preset in Preset::MENU {
                 let button = ui.button(format!("Add {}", preset.label()));
-                if preset == Preset::Mesh(kit::gamesys::MeshKind::Plane) {
-                    mark(ui, "viewport_add_plane", button.rect);
-                }
-                if preset == Preset::Mesh(kit::gamesys::MeshKind::Pyramid) {
-                    mark(ui, "viewport_add_pyramid", button.rect);
+                match preset {
+                    Preset::Mesh(MeshKind::Plane) => mark(ui, "viewport_add_plane", button.rect),
+                    Preset::Mesh(MeshKind::Pyramid) => mark(ui, "viewport_add_pyramid", button.rect),
+                    Preset::Terrain => mark(ui, "viewport_add_terrain", button.rect),
+                    _ => {}
                 }
                 if button.clicked() {
-                    let e = ed.spawn(preset, None);
-                    if let Some(pos) = st.viewport_menu_pos {
-                        let mut point = viewport_point(ed, st, pos);
-                        if !ed.camera.two_d
-                            && matches!(preset, Preset::Terrain | Preset::Mesh(kit::gamesys::MeshKind::Plane))
-                        {
-                            point.y -= 0.5;
-                        }
-                        if let Some(mut transform) = ed.app.world.get_mut::<kit::scene::Transform>(e) {
-                            transform.translation = point;
-                        }
-                        kit::scene::propagate_transforms(&mut ed.app.world);
-                    }
+                    st.viewport_placement = Some(preset);
                     ui.close();
                 }
             }
-            let button = ui.button("Add Stitched Terrain");
-            mark(ui, "viewport_add_stitched_terrain", button.rect);
-            if button.clicked() {
-                st.stitch_placing = true;
-                ed.settings.sculpt = None;
-                ed.settings.canvas = false;
-                ui.close();
-            }
         });
     }
-    let placing = st.stitch_placing;
-    let placement = if placing {
-        resp.hover_pos().and_then(|pos| {
-            crate::stitched_terrain::preview(ed.world(), &crate::canvas::screen_ray(&editor_view, rect, pos))
-        })
-    } else {
-        None
-    };
-    if st.stitch_placing {
-        let hint = if placement.is_some() {
-            "Click to place stitched terrain · Esc cancels"
-        } else {
-            "Move near a free compatible terrain edge · Esc cancels"
-        };
+    if let Some(preset) = st.viewport_placement.filter(|_| placing) {
         painter.text(
             rect.center_top() + Vec2::new(0.0, 20.0),
             Align2::CENTER_TOP,
-            hint,
+            format!("Click to place {} · Esc cancels", preset.label()),
             egui::FontId::proportional(13.0),
             ACCENT_HOVER(),
         );
-        if let Some(ghost) = &placement {
-            crate::stitched_terrain::draw_preview(&painter, rect, &editor_view, ghost);
-            mark(ui, "stitched_terrain_ghost", rect);
-        }
-        if resp.clicked_by(egui::PointerButton::Primary) {
-            if let Some(ghost) = &placement {
-                crate::stitched_terrain::place(ed, ghost.clone());
-                st.stitch_placing = false;
+        if let Some(pos) = resp.hover_pos().or_else(|| resp.interact_pointer_pos()) {
+            let mut point = viewport_point(ed, st, pos);
+            if !ed.camera.two_d && matches!(preset, Preset::Terrain | Preset::Mesh(MeshKind::Plane)) {
+                point.y -= 0.5;
+            }
+            let stitched = (preset == Preset::Terrain && !ed.camera.two_d)
+                .then(|| {
+                    crate::stitched_terrain::placement_at(
+                        ed.world(),
+                        &crate::canvas::screen_ray(&editor_view, rect, pos),
+                    )
+                })
+                .flatten();
+            if let Some(placement) = &stitched {
+                placement.draw_ghost(&painter, rect, &editor_view);
+            } else {
+                draw_placement_ghost(&painter, rect, &editor_view, preset, point);
+            }
+            mark(ui, "viewport_placement_ghost", rect);
+            if resp.clicked_by(egui::PointerButton::Primary) {
+                if let Some(placement) = stitched {
+                    crate::stitched_terrain::place(ed, placement);
+                } else {
+                    let e = ed.spawn(preset, None);
+                    if let Some(mut transform) = ed.app.world.get_mut::<Transform>(e) {
+                        transform.translation = point;
+                    }
+                    kit::scene::propagate_transforms(&mut ed.app.world);
+                }
+                st.viewport_placement = None;
             }
         }
     }
@@ -4751,18 +4812,18 @@ fn viewport(ui: &mut Ui, ed: &mut Editor, st: &mut UiState) {
     } else {
         None
     };
-    let moving = !using_game_cam
-        && !st.stitch_placing
+    let moving = !placing
+        && !using_game_cam
         && crate::move_gizmo::handle_input(&mut st.gizmo, &resp, ui, ed, rect, &editor_view, pose_rig);
     // Terrain sculpting: left-drag on a selected terrain; right-drag orbits.
-    let sculpting_mode = !st.stitch_placing
+    let sculpting_mode = !placing
         && ed.settings.sculpt.is_some()
         && !ed.playing
         && ed.selected.is_some_and(|e| ed.world().has::<kit::gamesys::Terrain>(e));
     let sculpted =
         sculpting_mode && crate::terrain_tools::handle_input(&resp, ui, ed, &mut st.brush, rect, &editor_view);
     // Canvas mode: left-drag sketches a path for the selection; right-drag orbits.
-    let canvas = (ed.settings.canvas || sculpting_mode) && !ed.playing && ed.selected.is_some();
+    let canvas = !placing && (ed.settings.canvas || sculpting_mode) && !ed.playing && ed.selected.is_some();
     let sketching = sculpted
         || (ed.settings.canvas
             && canvas
@@ -4786,7 +4847,7 @@ fn viewport(ui: &mut Ui, ed: &mut Editor, st: &mut UiState) {
             ed.camera.pan(d, rect.height());
         }
     }
-    if resp.clicked_by(select_button) && !sculpting_mode && !moving && !placing {
+    if resp.clicked_by(select_button) && !placing && !sculpting_mode && !moving {
         if ed.playing {
             st.viewport_focused = true;
         } else if let Some(pos) = resp.interact_pointer_pos() {
@@ -4800,7 +4861,7 @@ fn viewport(ui: &mut Ui, ed: &mut Editor, st: &mut UiState) {
                 .or_else(|| ed.settings.rig.then(|| crate::rigg_mode::target(ed)).flatten());
         }
     }
-    if resp.double_clicked_by(select_button) && !ed.playing && !st.stitch_placing && ed.selected.is_some() {
+    if resp.double_clicked_by(select_button) && !ed.playing && !placing && ed.selected.is_some() {
         ed.frame_selected();
     }
     // A sound dragged from Assets: show where it lands, place it on release.

@@ -9,8 +9,8 @@
 
 pub mod audio;
 pub mod bridge;
-mod particles;
 mod fog;
+mod particles;
 mod physics;
 pub mod post;
 pub mod rig;
@@ -18,8 +18,8 @@ mod scene_file;
 pub mod scenes;
 mod terrain;
 
-pub use particles::ParticleEmitter;
 pub use fog::{FogEmitter, FogKind};
+pub use particles::ParticleEmitter;
 pub use terrain::{RESOLUTIONS as TERRAIN_RESOLUTIONS, SculptTool, Terrain};
 
 pub use physics::{
@@ -238,17 +238,42 @@ impl Default for Sprite {
     }
 }
 
-/// A directional light shining along the entity's forward (-Z) axis.
+/// How a light emits.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LightKind {
+    #[default]
+    Directional,
+    Point,
+    Spot,
+}
+
+/// An editor light. Directional and spot lights aim along local −Z.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Light {
+    pub kind: LightKind,
+    pub range: f32,
+    /// Full beam angle in degrees.
+    pub cone_angle: f32,
+    pub cast_shadows: bool,
+    /// Enables hardware ray-traced lighting for this light when supported.
+    pub cast_rays: bool,
     pub color: Vec3,
     pub intensity: f32,
 }
 
 impl Default for Light {
     fn default() -> Self {
-        Self { color: Vec3::new(1.0, 0.97, 0.94), intensity: 1.0 }
+        Self {
+            kind: LightKind::Directional,
+            range: 12.0,
+            cone_angle: 45.0,
+            cast_shadows: true,
+            cast_rays: false,
+            color: Vec3::new(1.0, 0.97, 0.94),
+            intensity: 1.0,
+        }
     }
 }
 
