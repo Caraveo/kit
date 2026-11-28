@@ -37,9 +37,6 @@ pub(super) struct PostGpu {
     pipelines: HashMap<(&'static str, vk::Format), vk::Pipeline>,
     targets: Vec<Targets>,
     placeholder: Image,
-    /// Dedicated resource reserved for the directional-light shadow pass.
-    shadow_map: Image,
-    shadow_color: Image,
 }
 
 impl PostGpu {
@@ -121,22 +118,6 @@ impl PostGpu {
                 vk::SampleCountFlags::TYPE_1,
                 "post placeholder",
             )?;
-            let shadow_map = Image::new(
-                gfx,
-                vk::Extent2D { width: kit_light::SHADOW_MAP_SIZE, height: kit_light::SHADOW_MAP_SIZE },
-                DEPTH_FORMAT,
-                vk::ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT | vk::ImageUsageFlags::SAMPLED,
-                vk::SampleCountFlags::TYPE_1,
-                "directional shadow map",
-            )?;
-            let shadow_color = Image::new(
-                gfx,
-                vk::Extent2D { width: kit_light::SHADOW_MAP_SIZE, height: kit_light::SHADOW_MAP_SIZE },
-                HDR,
-                vk::ImageUsageFlags::COLOR_ATTACHMENT,
-                vk::SampleCountFlags::TYPE_1,
-                "directional shadow color",
-            )?;
             gfx.one_shot(|cmd| {
                 gfx.image_barrier(
                     cmd,
@@ -161,8 +142,6 @@ impl PostGpu {
                 pipelines: HashMap::new(),
                 targets: Vec::new(),
                 placeholder,
-                shadow_map,
-                shadow_color,
             })
         }
     }
@@ -255,8 +234,6 @@ impl PostGpu {
                 }
             }
             self.placeholder.destroy(gfx);
-            self.shadow_map.destroy(gfx);
-            self.shadow_color.destroy(gfx);
             self.post_ubo.destroy(gfx);
             self.pass_ubo.destroy(gfx);
             gfx.device.destroy_sampler(self.sampler, None);
@@ -268,19 +245,120 @@ impl PostGpu {
     }
 }
 
+pub(super) struct ShadowGpu {
+    depth: Image,
+    color: Image,
+}
+
+impl ShadowGpu {
+    fn new(gfx: &Gfx) -> Result<Self> {
+        let shadow_map = Image::new(
+            gfx,
+            vk::Extent2D { width: kit_light::SHADOW_MAP_SIZE, height: kit_light::SHADOW_MAP_SIZE },
+            DEPTH_FORMAT,
+            vk::ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT | vk::ImageUsageFlags::SAMPLED,
+            vk::SampleCountFlags::TYPE_1,
+            "scene shadow map",
+        )?;
+        let shadow_color = Image::new(
+            gfx,
+            vk::Extent2D { width: kit_light::SHADOW_MAP_SIZE, height: kit_light::SHADOW_MAP_SIZE },
+            HDR,
+            vk::ImageUsageFlags::COLOR_ATTACHMENT,
+            vk::SampleCountFlags::TYPE_1,
+            "scene shadow compatibility target",
+        )?;
+        gfx.one_shot(|cmd| {
+            gfx.image_barrier(
+                cmd,
+                shadow_map.image,
+                vk::ImageAspectFlags::DEPTH,
+                vk::ImageLayout::UNDEFINED,
+                vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+                (vk::PipelineStageFlags::TOP_OF_PIPE, vk::AccessFlags::empty()),
+                (vk::PipelineStageFlags::FRAGMENT_SHADER, vk::AccessFlags::SHADER_READ),
+            );
+        })?;
+        Ok(Self { depth: shadow_map, color: shadow_color })
+    }
+
+    pub(super) fn destroy(&mut self, gfx: &Gfx) {
+        self.depth.destroy(gfx);
+        self.color.destroy(gfx);
+    }
+}
+
+fn light_view(eye: glam::Vec3, direction: glam::Vec3) -> glam::Mat4 {
+    let up = if direction.y.abs() > 0.95 { glam::Vec3::Z } else { glam::Vec3::Y };
+    glam::camera::rh::view::look_at_mat4(eye, eye + direction, up)
+}
+
 impl Renderer {
-    fn shadow_matrix(view: &View, world: &World) -> glam::Mat4 {
-        let light = kit_light::extract(world);
-        let center = view.camera_pos + view.view.inverse().transform_vector3(glam::Vec3::NEG_Z) * 35.0;
-        let eye = center - light.direction * 80.0;
-        let view_m = glam::camera::rh::view::look_at_mat4(eye, center, glam::Vec3::Y);
-        let proj = glam::camera::rh::proj::vulkan::orthographic(-60.0, 60.0, -60.0, 60.0, 0.1, 180.0);
-        proj * view_m
+    pub(super) fn ensure_shadow_resources(&mut self, gfx: &Gfx) -> Result<()> {
+        if self.shadow.is_some() {
+            return Ok(());
+        }
+        let shadow = ShadowGpu::new(gfx)?;
+        let image = [vk::DescriptorImageInfo::default()
+            .image_view(shadow.depth.view)
+            .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
+        unsafe {
+            gfx.device.update_descriptor_sets(
+                &[vk::WriteDescriptorSet::default()
+                    .dst_set(self.ubo_set)
+                    .dst_binding(1)
+                    .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
+                    .image_info(&image)],
+                &[],
+            );
+        }
+        self.shadow = Some(shadow);
+        Ok(())
+    }
+
+    pub(super) fn render_scene_shadow(
+        &mut self,
+        gfx: &Gfx,
+        cmd: vk::CommandBuffer,
+        slot: usize,
+        view: &View,
+        world: &World,
+    ) -> Result<Option<ShadowView>> {
+        if !view.lighting || slot >= VIEW_SLOTS {
+            return Ok(None);
+        }
+        let lights = kit_light::active_lights(world);
+        use kit_gamesys::LightKind;
+        let primary = kit_light::directional(&lights);
+        let casts = |light: &kit_light::SceneLight| light.cast_shadows && light.color.max_element() > 0.0;
+        let shadow = if let Some(light) = primary.map(|i| &lights[i]).filter(|light| casts(light)) {
+            let center = view.camera_pos + view.view.inverse().transform_vector3(glam::Vec3::NEG_Z) * 28.0;
+            let eye = center - light.direction * 80.0;
+            let view = light_view(eye, light.direction);
+            let proj = glam::camera::rh::proj::vulkan::orthographic(-48.0, 48.0, -48.0, 48.0, 0.1, 180.0);
+            ShadowView { matrix: proj * view, light: 1 }
+        } else if let Some((index, (_, light))) = lights
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| Some(*i) != primary)
+            .take(kit_light::MAX_LIGHTS)
+            .enumerate()
+            .find(|(_, (_, light))| light.kind == LightKind::Spot && casts(light))
+        {
+            let view = light_view(light.position, light.direction);
+            let near = (light.range * 0.01).clamp(0.005, 0.1);
+            let proj =
+                glam::camera::rh::proj::vulkan::perspective(light.cone_angle.to_radians(), 1.0, near, light.range);
+            ShadowView { matrix: proj * view, light: index as u32 + 2 }
+        } else {
+            return Ok(None);
+        };
+        self.render_shadow(gfx, cmd, slot, view, world, shadow.matrix)?;
+        Ok(Some(shadow))
     }
 
     /// Render opaque scene geometry from the directional light into the
-    /// renderer-owned depth map. The color attachment is only a Vulkan
-    /// compatibility target; fog samples the resulting depth texture.
+    /// renderer-owned depth map for scene lighting and directional fog.
     fn render_shadow(
         &mut self,
         gfx: &Gfx,
@@ -288,11 +366,11 @@ impl Renderer {
         slot: usize,
         view: &View,
         world: &World,
-    ) -> Result<glam::Mat4> {
-        let matrix = Self::shadow_matrix(view, world);
+        matrix: glam::Mat4,
+    ) -> Result<()> {
         let (shadow_color, shadow_color_view, shadow_map, shadow_map_view) = {
-            let post = self.post.as_ref().unwrap();
-            (post.shadow_color.image, post.shadow_color.view, post.shadow_map.image, post.shadow_map.view)
+            let shadow = self.shadow.as_ref().unwrap();
+            (shadow.color.image, shadow.color.view, shadow.depth.image, shadow.depth.view)
         };
         let extent = vk::Extent2D { width: kit_light::SHADOW_MAP_SIZE, height: kit_light::SHADOW_MAP_SIZE };
         gfx.image_barrier(
@@ -301,29 +379,29 @@ impl Renderer {
             vk::ImageAspectFlags::COLOR,
             vk::ImageLayout::UNDEFINED,
             vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL,
-            (vk::PipelineStageFlags::TOP_OF_PIPE, vk::AccessFlags::empty()),
+            (vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT, vk::AccessFlags::COLOR_ATTACHMENT_WRITE),
             (vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT, vk::AccessFlags::COLOR_ATTACHMENT_WRITE),
         );
         gfx.image_barrier(
             cmd,
             shadow_map,
             vk::ImageAspectFlags::DEPTH,
-            vk::ImageLayout::UNDEFINED,
+            vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
             vk::ImageLayout::DEPTH_ATTACHMENT_OPTIMAL,
-            (vk::PipelineStageFlags::TOP_OF_PIPE, vk::AccessFlags::empty()),
-            (vk::PipelineStageFlags::EARLY_FRAGMENT_TESTS, vk::AccessFlags::DEPTH_STENCIL_ATTACHMENT_WRITE),
+            (vk::PipelineStageFlags::FRAGMENT_SHADER, vk::AccessFlags::SHADER_READ),
+            (
+                vk::PipelineStageFlags::EARLY_FRAGMENT_TESTS | vk::PipelineStageFlags::LATE_FRAGMENT_TESTS,
+                vk::AccessFlags::DEPTH_STENCIL_ATTACHMENT_WRITE,
+            ),
         );
-        let mut shadow_view = view.clone();
-        shadow_view.view = matrix.inverse();
-        shadow_view.proj = glam::Mat4::IDENTITY;
-        let mut uniforms = draw::frame_uniforms(world, &shadow_view);
+        let mut uniforms = draw::frame_uniforms(world, view);
         uniforms.view_proj = matrix.to_cols_array_2d();
-        self.ubo.write(slot as usize * UBO_STRIDE as usize, std::slice::from_ref(&uniforms));
+        let offset = (slot + VIEW_SLOTS) as u64 * UBO_STRIDE;
+        self.ubo.write(offset as usize, std::slice::from_ref(&uniforms));
         self.pipelines_for(gfx, HDR)?;
-        let pipeline = self.pipelines[&HDR].shadow_mesh;
+        let pipelines = &self.pipelines[&HDR];
         let resources = world.try_resource::<Resources>();
-        let list =
-            draw::draw_list(world, &shadow_view, |asset| resources.as_ref().and_then(|r| self.imported(r, asset)));
+        let list = draw::draw_list(world, view, |asset| resources.as_ref().and_then(|r| self.imported(r, asset)));
         let clear_color = vk::ClearValue { color: vk::ClearColorValue { float32: [1.0; 4] } };
         let colors = [vk::RenderingAttachmentInfo::default()
             .image_view(shadow_color_view)
@@ -338,7 +416,6 @@ impl Renderer {
             .store_op(vk::AttachmentStoreOp::STORE)
             .clear_value(vk::ClearValue { depth_stencil: vk::ClearDepthStencilValue { depth: 1.0, stencil: 0 } });
         let area = vk::Rect2D { offset: vk::Offset2D::default(), extent };
-        let offset = slot as u64 * UBO_STRIDE;
         unsafe {
             gfx.device.cmd_begin_rendering(
                 cmd,
@@ -361,7 +438,7 @@ impl Renderer {
                 }],
             );
             gfx.device.cmd_set_scissor(cmd, 0, &[area]);
-            gfx.device.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, pipeline);
+            gfx.device.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, pipelines.shadow_mesh);
             gfx.device.cmd_bind_descriptor_sets(
                 cmd,
                 vk::PipelineBindPoint::GRAPHICS,
@@ -370,7 +447,7 @@ impl Renderer {
                 &[self.ubo_set, self.white.set],
                 &[offset as u32],
             );
-            let mut draw_item = |item: &draw::DrawItem| {
+            let draw_item = |item: &draw::DrawItem| {
                 let Some(mesh) = (match &item.geometry {
                     draw::Geometry::Builtin(kind) => self.meshes.get(kind),
                     draw::Geometry::Imported(asset) => resources
@@ -382,6 +459,14 @@ impl Renderer {
                 }) else {
                     return;
                 };
+                gfx.device.cmd_bind_descriptor_sets(
+                    cmd,
+                    vk::PipelineBindPoint::GRAPHICS,
+                    self.layout,
+                    1,
+                    &[self.texture(&item.texture)],
+                    &[],
+                );
                 gfx.device.cmd_bind_vertex_buffers(cmd, 0, &[mesh.vertices.buffer], &[0]);
                 gfx.device.cmd_bind_index_buffer(cmd, mesh.indices.buffer, 0, vk::IndexType::UINT32);
                 gfx.device.cmd_push_constants(
@@ -396,6 +481,20 @@ impl Renderer {
             for item in &list.opaque {
                 draw_item(item);
             }
+            gfx.device.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, pipelines.shadow_terrain);
+            for terrain in &list.terrains {
+                let Some((_, mesh)) = self.terrains.get(&terrain.entity) else { continue };
+                gfx.device.cmd_bind_vertex_buffers(cmd, 0, &[mesh.vertices.buffer], &[0]);
+                gfx.device.cmd_bind_index_buffer(cmd, mesh.indices.buffer, 0, vk::IndexType::UINT32);
+                gfx.device.cmd_push_constants(
+                    cmd,
+                    self.layout,
+                    vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT,
+                    0,
+                    bytemuck::bytes_of(&terrain.uniforms),
+                );
+                gfx.device.cmd_draw_indexed(cmd, mesh.count, 1, 0, 0, 0);
+            }
             gfx.device.cmd_end_rendering(cmd);
         }
         gfx.image_barrier(
@@ -404,10 +503,13 @@ impl Renderer {
             vk::ImageAspectFlags::DEPTH,
             vk::ImageLayout::DEPTH_ATTACHMENT_OPTIMAL,
             vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
-            (vk::PipelineStageFlags::LATE_FRAGMENT_TESTS, vk::AccessFlags::DEPTH_STENCIL_ATTACHMENT_WRITE),
+            (
+                vk::PipelineStageFlags::EARLY_FRAGMENT_TESTS | vk::PipelineStageFlags::LATE_FRAGMENT_TESTS,
+                vk::AccessFlags::DEPTH_STENCIL_ATTACHMENT_WRITE,
+            ),
             (vk::PipelineStageFlags::FRAGMENT_SHADER, vk::AccessFlags::SHADER_READ),
         );
-        Ok(matrix)
+        Ok(())
     }
 
     /// Draw the scene into linear HDR, then run the post passes into `target`.
@@ -421,8 +523,9 @@ impl Renderer {
         view: &View,
         world: &World,
         frame: &PostFrame,
+        shadow_matrix: Option<ShadowView>,
     ) -> Result<()> {
-        if self.post.as_ref().is_some_and(|p| p.samples != self.samples) {
+        if self.post.as_ref().is_some_and(|post| post.samples != self.samples) {
             gfx.wait_idle();
             if let Some(mut old) = self.post.take() {
                 old.destroy(gfx);
@@ -447,11 +550,13 @@ impl Renderer {
             (vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT, vk::AccessFlags::COLOR_ATTACHMENT_WRITE),
         );
         let scene_target = Target { image: hdr_image, view: hdr_view, extent, format: HDR };
-        let shadow_matrix = self.render_shadow(gfx, cmd, slot, view, world)?;
-        let att = self.draw_scene(gfx, cmd, slot, &scene_target, view, world, frame.needs_depth())?;
+        let att = self.draw_scene(gfx, cmd, slot, &scene_target, view, world, frame.needs_depth(), shadow_matrix)?;
         let (depth_image, depth_view) = (self.attachments[att].depth.image, self.attachments[att].depth.view);
         let mut uniforms = frame.uniforms;
-        uniforms.shadow_view_proj = shadow_matrix.to_cols_array_2d();
+        uniforms.shadow_view_proj = shadow_matrix
+            .filter(|shadow| shadow.light == 1)
+            .map_or(glam::Mat4::ZERO, |shadow| shadow.matrix)
+            .to_cols_array_2d();
         self.run_passes(gfx, cmd, slot, target, frame, &uniforms, ti, (hdr_image, hdr_view), (depth_image, depth_view))
     }
 
@@ -540,8 +645,12 @@ impl Renderer {
                     .image_view(v)
                     .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)]
             };
-            let (ia, ib, id, is) =
-                (image_info(a), image_info(b), image_info(depth.1), image_info(post.shadow_map.view));
+            let (ia, ib, id, is) = (
+                image_info(a),
+                image_info(b),
+                image_info(depth.1),
+                image_info(self.shadow.as_ref().unwrap().depth.view),
+            );
             let writes = [
                 vk::WriteDescriptorSet::default()
                     .dst_set(set)
@@ -650,6 +759,8 @@ impl Renderer {
             target.extent.height,
             scale,
         );
-        self.render_post(gfx, cmd, 0, target, view, world, &frame)
+        self.ensure_shadow_resources(gfx)?;
+        let shadow = self.render_scene_shadow(gfx, cmd, 0, view, world)?;
+        self.render_post(gfx, cmd, 0, target, view, world, &frame, shadow)
     }
 }

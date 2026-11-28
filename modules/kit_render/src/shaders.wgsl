@@ -1,5 +1,11 @@
 // Kit built-in shaders. Colors arrive in linear space; targets are sRGB.
 
+struct ExtraLight {
+    position_range: vec4<f32>,
+    direction_outer: vec4<f32>,
+    color_kind: vec4<f32>,
+};
+
 struct Frame {
     view_proj: mat4x4<f32>,
     camera_pos: vec4<f32>,
@@ -10,13 +16,17 @@ struct Frame {
     // x: lighting on, y: time, z: grid plane (0 = XZ, 1 = XY), w: grid fade distance
     params: vec4<f32>,
     inv_view_proj: mat4x4<f32>,
+    lights: array<ExtraLight, 8>,
+    shadow_view_proj: mat4x4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> frame: Frame;
+@group(0) @binding(1) var shadow_depth: texture_depth_2d;
 @group(1) @binding(0) var tex: texture_2d<f32>;
 @group(1) @binding(1) var samp: sampler;
 @group(3) @binding(0) var<storage, read> grass_heights: array<f32>;
 @group(2) @binding(0) var shore_depth: texture_depth_multisampled_2d;
+@group(2) @binding(1) var water_radiance: texture_2d<f32>;
 
 struct Push {
     model: mat4x4<f32>,
@@ -97,6 +107,23 @@ fn vs_instanced(v: VIn, instance: Instance) -> VOut {
     return o;
 }
 
+fn water_wave(position: vec2<f32>, time: f32) -> vec3<f32> {
+    // Broad swells carry the mesh; avoid short waves the grid cannot resolve.
+    let directions = array<vec2<f32>, 3>(
+        vec2<f32>(0.94, 0.34), vec2<f32>(0.53, 0.85), vec2<f32>(0.99, -0.14));
+    let frequencies = array<f32, 3>(0.49, 0.82, 1.13);
+    let speeds = array<f32, 3>(-0.85, -0.57, -1.06);
+    let weights = array<f32, 3>(0.62, 0.27, 0.11);
+    var height = 0.0;
+    var slope = vec2<f32>(0.0);
+    for (var n = 0u; n < 3u; n++) {
+        let phase = dot(position, directions[n]) * frequencies[n] + time * speeds[n];
+        height += weights[n] * sin(phase);
+        slope += weights[n] * frequencies[n] * cos(phase) * directions[n];
+    }
+    return vec3<f32>(height, slope);
+}
+
 fn water_vertex(vertex: u32, model: mat4x4<f32>, color: vec4<f32>, surface: vec4<f32>, emission: vec4<f32>) -> VOut {
     let cell = vertex / 6u;
     let corner = vertex % 6u;
@@ -104,36 +131,17 @@ fn water_vertex(vertex: u32, model: mat4x4<f32>, color: vec4<f32>, surface: vec4
     let zs = array<f32, 6>(1.0, 1.0, 0.0, 1.0, 0.0, 0.0);
     let uv = (vec2<f32>(f32(cell % 48u), f32(cell / 48u)) + vec2<f32>(xs[corner], zs[corner])) / 48.0;
     let base = (model * vec4<f32>(uv.x - 0.5, 0.0, uv.y - 0.5, 1.0)).xyz;
-    let axis_x = model[0].xyz;
-    let axis_z = model[2].xyz;
     let up = normalize(model[1].xyz);
     let time = frame.params.y * surface.y;
-    let directions = array<vec2<f32>, 4>(
-        vec2<f32>(0.83, 0.56), vec2<f32>(-0.42, 0.91),
-        vec2<f32>(-0.95, -0.31), vec2<f32>(0.22, -0.98));
-    let frequencies = array<f32, 4>(1.35, 2.4, 1.8, 3.1);
-    let speeds = array<f32, 4>(1.2, -0.85, 0.67, -1.05);
-    let weights = array<f32, 4>(0.38, 0.25, 0.22, 0.15);
-    var height = 0.0;
-    var slope = vec2<f32>(0.0);
-    for (var n = 0u; n < 4u; n++) {
-        let phase = dot(base.xz, directions[n]) * frequencies[n] + time * speeds[n];
-        height += weights[n] * sin(phase);
-        slope += weights[n] * frequencies[n] * cos(phase) * directions[n];
-    }
-    height *= surface.x;
-    slope *= surface.x;
-    let dx = axis_x + up * dot(slope, axis_x.xz);
-    let dz = axis_z + up * dot(slope, axis_z.xz);
-    let handedness = sign(dot(cross(axis_z, axis_x), up));
+    let height = water_wave(base.xz, time).x * surface.x;
     let world = base + up * height;
     var o: VOut;
     o.clip = frame.view_proj * vec4<f32>(world, 1.0);
     o.world = world;
-    o.normal = normalize(cross(dz, dx) * handedness);
+    o.normal = up;
     o.uv = uv;
     o.color = color;
-    o.extra = vec4<f32>(0.0);
+    o.extra = vec4<f32>(up, height);
     o.surface = surface;
     o.emission = emission;
     return o;
@@ -151,35 +159,50 @@ fn vs_water_instanced(@builtin(vertex_index) vertex: u32, instance: Instance) ->
 }
 
 @fragment
-fn fs_water(i: VOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
-    let normal = normalize(select(-i.normal, i.normal, front));
+fn fs_water(i: VOut) -> @location(0) vec4<f32> {
+    let up = normalize(i.extra.xyz);
+    let base = i.world - up * i.extra.w;
+    let time = frame.params.y * i.surface.y;
+    let slope = water_wave(base.xz, time).yz * i.surface.x;
+    let gradient = vec3<f32>(slope.x, 0.0, slope.y);
+    let normal = normalize(up - 0.65 * (gradient - up * dot(up, gradient)));
     let view = normalize(frame.camera_pos.xyz - i.world);
     let light = normalize(-frame.light_dir.xyz);
     let fresnel = pow(1.0 - clamp(abs(dot(normal, view)), 0.0, 1.0), 4.0);
-    let time = frame.params.y * i.surface.y;
-    let ripple_a = sin(dot(i.world.xz, vec2<f32>(3.1, 1.8)) + time * 1.7);
-    let ripple_b = sin(dot(i.world.xz, vec2<f32>(-2.0, 4.0)) - time * 1.1);
-    let ripple = (ripple_a + ripple_b) * 0.5;
-    let shallow = vec3<f32>(0.025, 0.32, 0.36);
-    let deep = vec3<f32>(0.015, 0.12, 0.19);
-    var color = mix(deep, shallow, 0.55 + 0.25 * ripple);
-    color = mix(color, vec3<f32>(0.30, 0.52, 0.63), fresnel * 0.65);
-    let half_vector = normalize(light + view);
-    let glint = pow(max(dot(normal, half_vector), 0.0), 160.0);
-    color += frame.light_color.rgb * glint * (0.65 + 0.35 * ripple * ripple);
+    let deep = vec3<f32>(0.018, 0.16, 0.23);
+    var color = mix(deep, vec3<f32>(0.24, 0.45, 0.58), fresnel * 0.6);
+    let halfway = light + view;
+    let half_vector = halfway / max(length(halfway), 0.0001);
+    let glint = pow(max(dot(normal, half_vector), 0.0), 72.0);
+    color += frame.light_color.rgb * glint * 0.18;
+    // Two moving interference fields approximate the focused light pattern
+    // under animated waves. This is intentionally local to the water pass so
+    // the raster fallback gains the same caustic motion without extra passes.
+    let caustic_uv = base.xz * 1.7 + vec2<f32>(time * 0.23, -time * 0.17);
+    let c0 = sin(dot(caustic_uv, vec2<f32>(1.0, 1.37)) + sin(time * 0.8));
+    let c1 = sin(dot(caustic_uv.yx, vec2<f32>(1.71, 0.83)) - time * 0.6);
+    let caustic = pow(clamp(0.5 + 0.5 * c0 * c1, 0.0, 1.0), 3.0);
+    color += frame.light_color.rgb * caustic * 0.06 * max(dot(normal, light), 0.0);
     let size = vec2<f32>(textureDimensions(shore_depth));
     let pixel = vec2<i32>(clamp(i.clip.xy, vec2<f32>(0.0), size - vec2<f32>(1.0)));
+    if (i.emission.a > 0.5) {
+        let radiance_size = vec2<f32>(textureDimensions(water_radiance));
+        let radiance_pixel = vec2<i32>(clamp(i.clip.xy / size * radiance_size, vec2<f32>(0.0), radiance_size - vec2<f32>(1.0)));
+        let reflection = textureLoad(water_radiance, radiance_pixel, 0).rgb;
+        color = mix(color, reflection, fresnel);
+    }
     let scene_depth = textureLoad(shore_depth, pixel, 0);
-    if (scene_depth < 0.999999 && i.surface.z > 0.0 && i.surface.w > 0.0) {
+    if (scene_depth < 0.999999 && scene_depth >= i.clip.z && i.surface.z > 0.0 && i.surface.w > 0.0) {
         let ndc = (i.clip.xy / size) * 2.0 - vec2<f32>(1.0);
         let scene_h = frame.inv_view_proj * vec4<f32>(ndc, scene_depth, 1.0);
         let scene_world = scene_h.xyz / scene_h.w;
-        let depth = abs(dot(scene_world - i.world, normal));
+        // Measure along the water plane normal so waves cannot turn deep
+        // geometry into alternating bands of shoreline foam.
+        let depth = max(dot(i.world - scene_world, up), 0.0);
         let shallow = 1.0 - smoothstep(0.0, i.surface.z, depth);
-        let foam = 1.0 - smoothstep(0.0, i.surface.z * 0.22, depth);
-        let flecks = smoothstep(-0.3, 0.5, ripple_a * ripple_b + 0.15);
-        color = mix(color, vec3<f32>(0.09, 0.48, 0.43), shallow * 0.45 * i.surface.w);
-        color = mix(color, i.emission.rgb, foam * (0.65 + 0.35 * flecks) * i.surface.w);
+        let foam = 1.0 - smoothstep(0.0, i.surface.z * 0.20, depth);
+        color = mix(color, vec3<f32>(0.09, 0.48, 0.43), shallow * 0.22 * i.surface.w);
+        color = mix(color, i.emission.rgb, foam * 0.78 * i.surface.w);
     }
     return vec4<f32>(color, clamp(i.color.a + fresnel * (1.0 - i.color.a) * 0.35, 0.0, 1.0));
 }
@@ -235,20 +258,61 @@ fn vs_terrain_grass(@builtin(vertex_index) vertex: u32, @builtin(instance_index)
     let right = base_right * cos(angle) + base_forward * sin(angle);
     let y = (f32(segment) + ys[corner]) * 0.25;
     let length = pc.surface.x * 1.1;
-    let wave = sin(frame.params.y * 1.4 + grid.x * size * 1.3 + grid.y * size * 0.9)
-        * 0.157 * clamp(pc.surface.x, 0.1, 3.0);
-    let curve = (0.10 * clamp(pc.surface.x, 0.1, 3.0) + wave) * y * y * length;
-    let world = root + right * xs[corner] + up * (y * length) + base_right * curve;
+    let time = frame.params.y;
+    let gust = sin(time * 1.4 + dot(root.xz, vec2<f32>(1.3, 0.9)));
+    let crosswind = sin(time * 1.1 + dot(root.xz, vec2<f32>(-0.6, 1.1)) + 1.2);
+    let heading = time * 0.35 + 0.7 * sin(time * 0.23);
+    let wind = base_right * cos(heading) + base_forward * sin(heading);
+    let across = base_forward * cos(heading) - base_right * sin(heading);
+    let bend = (wind * (0.10 + 0.157 * gust) + across * (0.12 * crosswind)) * clamp(pc.surface.x, 0.1, 3.0);
+    let world = root + right * xs[corner] + (up * y + bend * y * y) * length;
     var o: VOut;
     o.clip = frame.view_proj * vec4<f32>(world, 1.0);
     o.world = world;
-    o.normal = cross(right, up);
+    o.normal = normalize(cross(right, up + 2.0 * y * bend));
     o.uv = vec2<f32>(xs[corner] + 0.5, 1.0 - y);
     o.color = pc.color;
     o.extra = pc.extra;
     o.surface = pc.surface;
     o.emission = pc.emission;
     return o;
+}
+
+fn shadow_visibility(world: vec3<f32>, n: vec3<f32>, l: vec3<f32>, light: f32) -> f32 {
+    if (frame.light_dir.w != light) { return 1.0; }
+    let clip = frame.shadow_view_proj * vec4<f32>(world + n * 0.035, 1.0);
+    if (clip.w <= 0.0) { return 1.0; }
+    let p = clip.xyz / clip.w;
+    let uv = p.xy * 0.5 + 0.5;
+    if (any(uv <= vec2<f32>(0.0)) || any(uv >= vec2<f32>(1.0)) || p.z <= 0.0 || p.z >= 1.0) {
+        return 1.0;
+    }
+    let size = vec2<i32>(textureDimensions(shadow_depth));
+    let pixel = vec2<i32>(uv * vec2<f32>(size));
+    let bias = 0.00035 + 0.0005 * (1.0 - max(dot(n, l), 0.0));
+    var visible = 0.0;
+    for (var y = -1; y <= 1; y++) {
+        for (var x = -1; x <= 1; x++) {
+            let at = clamp(pixel + vec2<i32>(x, y), vec2<i32>(0), size - 1);
+            visible += select(0.0, 1.0, p.z <= textureLoad(shadow_depth, at, 0) + bias);
+        }
+    }
+    return visible / 9.0;
+}
+
+fn direct_light(base: vec3<f32>, n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, surface: vec4<f32>) -> vec3<f32> {
+    let diff = max(dot(n, l), 0.0);
+    let halfway = l + v;
+    let h = halfway / max(length(halfway), 0.0001);
+    if (surface.z > 0.5) {
+        let roughness = clamp(surface.x, 0.0, 1.0);
+        let metallic = clamp(surface.y, 0.0, 1.0);
+        let highlight = pow(max(dot(n, h), 0.0), mix(128.0, 2.0, roughness));
+        let reflectance = mix(vec3<f32>(0.04), base, metallic);
+        return base * (1.0 - metallic) * diff + highlight * reflectance;
+    }
+    let spec = pow(max(dot(n, h), 0.0), 64.0) * 0.4;
+    return base * diff + vec3<f32>(spec);
 }
 
 fn shade(base: vec3<f32>, n_in: vec3<f32>, world: vec3<f32>, extra: vec4<f32>, surface: vec4<f32>, emission: vec4<f32>) -> vec3<f32> {
@@ -258,23 +322,33 @@ fn shade(base: vec3<f32>, n_in: vec3<f32>, world: vec3<f32>, extra: vec4<f32>, s
     let n = normalize(n_in);
     let l = normalize(-frame.light_dir.xyz);
     let v = normalize(frame.camera_pos.xyz - world);
-    let h = normalize(l + v);
-    let diff = max(dot(n, l), 0.0);
-    let spec = pow(max(dot(n, h), 0.0), 64.0) * 0.4;
-    // Studio hemisphere: soft violet sky, dark floor.
     let sky = vec3<f32>(0.20, 0.17, 0.30);
     let ground = vec3<f32>(0.035, 0.03, 0.05);
     let ambient = mix(ground, sky, n.y * 0.5 + 0.5);
     let rim = pow(1.0 - max(dot(n, v), 0.0), 3.0) * 0.35 * ACCENT;
-    if (surface.z > 0.5) {
-        let roughness = clamp(surface.x, 0.0, 1.0);
-        let metallic = clamp(surface.y, 0.0, 1.0);
-        let highlight = pow(max(dot(n, h), 0.0), mix(128.0, 2.0, roughness));
-        let reflectance = mix(vec3<f32>(0.04), base, metallic);
-        return base * (ambient + (1.0 - metallic) * diff * frame.light_color.rgb)
-            + highlight * reflectance * frame.light_color.rgb + emission.rgb;
+    var color = base * ambient + select(rim, emission.rgb, surface.z > 0.5);
+    color += direct_light(base, n, v, l, surface) * frame.light_color.rgb * shadow_visibility(world, n, l, 1.0);
+    for (var i = 0u; i < 8u; i++) {
+        let light = frame.lights[i];
+        let kind = light.color_kind.w;
+        if (kind < 0.5) { break; }
+        var ray = -light.direction_outer.xyz;
+        var power = 1.0;
+        if (kind > 1.5) {
+            let delta = light.position_range.xyz - world;
+            let distance = length(delta);
+            ray = delta / max(distance, 0.0001);
+            let range_fraction = distance / light.position_range.w;
+            let fade = max(1.0 - range_fraction * range_fraction, 0.0);
+            power = fade * fade;
+            if (kind > 2.5) {
+                let outer = light.direction_outer.w;
+                power *= smoothstep(outer, mix(outer, 1.0, 0.35), dot(-ray, light.direction_outer.xyz));
+            }
+        }
+        color += direct_light(base, n, v, ray, surface) * light.color_kind.rgb * power * shadow_visibility(world, n, ray, f32(i) + 2.0);
     }
-    return base * (ambient + diff * frame.light_color.rgb) + spec * frame.light_color.rgb + rim;
+    return color;
 }
 
 @fragment
@@ -404,4 +478,15 @@ fn fs_terrain(i: TOut) -> @location(0) vec4<f32> {
         c = mix(c, ACCENT, 0.12);
     }
     return vec4<f32>(c, 1.0);
+}
+
+@fragment
+fn fs_shadow_mesh(i: VOut) -> @location(0) vec4<f32> {
+    if (textureSample(tex, samp, i.uv).a * i.color.a < -i.extra.y) { discard; }
+    return vec4<f32>(0.0);
+}
+
+@fragment
+fn fs_shadow_terrain() -> @location(0) vec4<f32> {
+    return vec4<f32>(0.0);
 }

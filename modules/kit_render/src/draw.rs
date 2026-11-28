@@ -25,6 +25,8 @@ pub struct FrameUniforms {
     pub light_color: [f32; 4],
     pub params: [f32; 4],
     pub inv_view_proj: [[f32; 4]; 4],
+    pub lights: [[[f32; 4]; 3]; kit_light::MAX_LIGHTS],
+    pub shadow_view_proj: [[f32; 4]; 4],
 }
 
 /// Per-draw shader data (`Push` in shaders.wgsl).
@@ -38,19 +40,31 @@ pub struct DrawUniforms {
     pub emission: [f32; 4],
 }
 
-/// The scene's key light: first Light entity, else a default.
-pub fn key_light(world: &World) -> (Vec3, Vec3) {
-    let light = kit_light::extract(world);
-    (light.direction, light.color)
-}
-
 pub fn frame_uniforms(world: &World, view: &View) -> FrameUniforms {
-    let (light_dir, light_color) = key_light(world);
+    use kit_gamesys::LightKind;
+    let lights = kit_light::active_lights(world);
+    let primary = kit_light::primary(&lights);
+    let primary_index = kit_light::directional(&lights);
+    let mut gpu_lights = [[[0.0; 4]; 3]; kit_light::MAX_LIGHTS];
+    for (slot, (_, light)) in
+        gpu_lights.iter_mut().zip(lights.iter().enumerate().filter(|(i, _)| Some(*i) != primary_index))
+    {
+        let (kind, outer) = match light.kind {
+            LightKind::Directional => (1.0, 0.0),
+            LightKind::Point => (2.0, 0.0),
+            LightKind::Spot => (3.0, (light.cone_angle.to_radians() * 0.5).cos()),
+        };
+        *slot = [
+            light.position.extend(light.range).into(),
+            light.direction.extend(outer).into(),
+            light.color.extend(kind).into(),
+        ];
+    }
     FrameUniforms {
         view_proj: view.view_proj().to_cols_array_2d(),
         camera_pos: view.camera_pos.extend(1.0).into(),
-        light_dir: light_dir.extend(0.0).into(),
-        light_color: light_color.extend(1.0).into(),
+        light_dir: primary.direction.extend(0.0).into(),
+        light_color: primary.color.extend(1.0).into(),
         params: [
             view.lighting as u32 as f32,
             view.time,
@@ -58,6 +72,8 @@ pub fn frame_uniforms(world: &World, view: &View) -> FrameUniforms {
             view.grid_fade,
         ],
         inv_view_proj: view.view_proj().inverse().to_cols_array_2d(),
+        lights: gpu_lights,
+        shadow_view_proj: Mat4::ZERO.to_cols_array_2d(),
     }
 }
 

@@ -92,14 +92,8 @@ pub struct WaterReflectionParams {
 /// Compile the in-repository water RT shader trio to SPIR-V.
 pub fn compile_water_shaders() -> Result<WaterShaders> {
     Ok(WaterShaders {
-        raygen: kit_graphics::compile_wgsl_spirv(
-            include_str!("shaders/water_raygen.wgsl"),
-            "kit ray water raygen",
-        )?,
-        miss: kit_graphics::compile_wgsl_spirv(
-            include_str!("shaders/water_miss.wgsl"),
-            "kit ray water miss",
-        )?,
+        raygen: kit_graphics::compile_wgsl_spirv(include_str!("shaders/water_raygen.wgsl"), "kit ray water raygen")?,
+        miss: kit_graphics::compile_wgsl_spirv(include_str!("shaders/water_miss.wgsl"), "kit ray water miss")?,
         closest_hit: kit_graphics::compile_wgsl_spirv(
             include_str!("shaders/water_closest_hit.wgsl"),
             "kit ray water closest-hit",
@@ -179,13 +173,7 @@ pub struct Pipeline {
 impl Pipeline {
     pub fn water(gfx: &Gfx, descriptor_set_layouts: &[vk::DescriptorSetLayout]) -> Result<Self> {
         let shaders = compile_water_shaders()?;
-        Self::from_spirv(
-            gfx,
-            descriptor_set_layouts,
-            &shaders.raygen,
-            &shaders.miss,
-            &shaders.closest_hit,
-        )
+        Self::from_spirv(gfx, descriptor_set_layouts, &shaders.raygen, &shaders.miss, &shaders.closest_hit)
     }
 
     pub fn from_spirv(
@@ -198,16 +186,10 @@ impl Pipeline {
         if !gfx.caps.ray_tracing {
             bail!("ray-tracing extensions and features are unavailable")
         }
-        if gfx.caps.ray_tracing_max_recursion_depth == 0
-            || gfx.caps.ray_tracing_shader_group_handle_size == 0
-        {
+        if gfx.caps.ray_tracing_max_recursion_depth == 0 || gfx.caps.ray_tracing_shader_group_handle_size == 0 {
             bail!("ray-tracing pipeline properties are unavailable")
         }
-        for (name, code) in [
-            ("raygen", raygen_spirv),
-            ("miss", miss_spirv),
-            ("closest-hit", closest_hit_spirv),
-        ] {
+        for (name, code) in [("raygen", raygen_spirv), ("miss", miss_spirv), ("closest-hit", closest_hit_spirv)] {
             if code.is_empty() || code[0] != 0x0723_0203 {
                 bail!("{name} shader is not SPIR-V")
             }
@@ -215,9 +197,8 @@ impl Pipeline {
         let device = gfx.device.clone();
         let mut shader_modules = Vec::with_capacity(3);
         for code in [raygen_spirv, miss_spirv, closest_hit_spirv] {
-            shader_modules.push(unsafe {
-                device.create_shader_module(&vk::ShaderModuleCreateInfo::default().code(code), None)?
-            });
+            shader_modules
+                .push(unsafe { device.create_shader_module(&vk::ShaderModuleCreateInfo::default().code(code), None)? });
         }
         let layout = unsafe {
             device.create_pipeline_layout(
@@ -267,7 +248,12 @@ impl Pipeline {
             .max_pipeline_ray_recursion_depth(1.min(gfx.caps.ray_tracing_max_recursion_depth))
             .layout(layout);
         let pipeline = match unsafe {
-            loader.create_ray_tracing_pipelines(vk::DeferredOperationKHR::null(), vk::PipelineCache::null(), &[create], None)
+            loader.create_ray_tracing_pipelines(
+                vk::DeferredOperationKHR::null(),
+                vk::PipelineCache::null(),
+                &[create],
+                None,
+            )
         } {
             Ok(mut pipelines) => pipelines.pop().expect("one RT pipeline was requested"),
             Err((_, error)) => {
@@ -288,7 +274,8 @@ impl Pipeline {
         let miss_offset = aligned_size(stride, base_alignment);
         let hit_offset = aligned_size(miss_offset + stride, base_alignment);
         let sbt_size = hit_offset + stride;
-        let handles = unsafe { loader.get_ray_tracing_shader_group_handles(pipeline, 0, 3, (handle_size * 3) as usize)? };
+        let handles =
+            unsafe { loader.get_ray_tracing_shader_group_handles(pipeline, 0, 3, (handle_size * 3) as usize)? };
         let mut sbt = Buffer::new(
             gfx,
             sbt_size,
@@ -297,7 +284,10 @@ impl Pipeline {
             "ray shader binding table",
         )?;
         for (index, offset) in [0, miss_offset, hit_offset].into_iter().enumerate() {
-            sbt.write_bytes(offset as usize, &handles[index * handle_size as usize..(index + 1) * handle_size as usize]);
+            sbt.write_bytes(
+                offset as usize,
+                &handles[index * handle_size as usize..(index + 1) * handle_size as usize],
+            );
         }
         let sbt_address = sbt.device_address(gfx);
         if sbt_address % base_alignment != 0 {
@@ -319,28 +309,14 @@ impl Pipeline {
             shader_modules,
             sbt,
             raygen: vk::StridedDeviceAddressRegionKHR { device_address: sbt_address, stride, size: stride },
-            miss: vk::StridedDeviceAddressRegionKHR {
-                device_address: sbt_address + miss_offset,
-                stride,
-                size: stride,
-            },
-            hit: vk::StridedDeviceAddressRegionKHR {
-                device_address: sbt_address + hit_offset,
-                stride,
-                size: stride,
-            },
+            miss: vk::StridedDeviceAddressRegionKHR { device_address: sbt_address + miss_offset, stride, size: stride },
+            hit: vk::StridedDeviceAddressRegionKHR { device_address: sbt_address + hit_offset, stride, size: stride },
         })
     }
 
     /// Record a ray dispatch. Descriptor set contents are shader-defined and
     /// must include a TLAS binding when the supplied shaders use one.
-    pub fn dispatch(
-        &self,
-        cmd: vk::CommandBuffer,
-        descriptor_sets: &[vk::DescriptorSet],
-        width: u32,
-        height: u32,
-    ) {
+    pub fn dispatch(&self, cmd: vk::CommandBuffer, descriptor_sets: &[vk::DescriptorSet], width: u32, height: u32) {
         unsafe {
             self.device.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::RAY_TRACING_KHR, self.pipeline);
             self.device.cmd_bind_descriptor_sets(
@@ -477,8 +453,7 @@ impl AccelerationStructures {
             let storage = Buffer::new(
                 gfx,
                 size.acceleration_structure_size,
-                vk::BufferUsageFlags::ACCELERATION_STRUCTURE_STORAGE_KHR
-                    | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS,
+                vk::BufferUsageFlags::ACCELERATION_STRUCTURE_STORAGE_KHR | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS,
                 MemoryLocation::GpuOnly,
                 "ray BLAS storage",
             )?;
@@ -576,7 +551,10 @@ impl AccelerationStructures {
             })
             .collect();
         let bytes = unsafe {
-            std::slice::from_raw_parts(instances.as_ptr().cast::<u8>(), instances.len() * size_of::<vk::AccelerationStructureInstanceKHR>())
+            std::slice::from_raw_parts(
+                instances.as_ptr().cast::<u8>(),
+                instances.len() * size_of::<vk::AccelerationStructureInstanceKHR>(),
+            )
         };
         instance_buffer.write_bytes(0, bytes);
         let instance_address = instance_buffer.device_address(gfx);
@@ -612,8 +590,7 @@ impl AccelerationStructures {
         let storage = Buffer::new(
             gfx,
             size.acceleration_structure_size,
-            vk::BufferUsageFlags::ACCELERATION_STRUCTURE_STORAGE_KHR
-                | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS,
+            vk::BufferUsageFlags::ACCELERATION_STRUCTURE_STORAGE_KHR | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS,
             MemoryLocation::GpuOnly,
             "ray TLAS storage",
         )?;

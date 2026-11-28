@@ -21,7 +21,7 @@ mod ui;
 
 const MAX_VIEWS_PER_FRAME: usize = 4;
 const FRAMES: usize = kit_graphics::FRAMES_IN_FLIGHT;
-const UBO_STRIDE: u64 = 256;
+const UBO_STRIDE: u64 = (std::mem::size_of::<draw::FrameUniforms>() as u64).div_ceil(256) * 256;
 const MAX_TEXTURES: u32 = 512;
 
 fn instance_layout() -> VertexLayout {
@@ -116,6 +116,7 @@ struct Pipelines {
     terrain_wire: Option<vk::Pipeline>,
     mesh: vk::Pipeline,
     shadow_mesh: vk::Pipeline,
+    shadow_terrain: vk::Pipeline,
     mesh_blend: vk::Pipeline,
     mesh_instanced: vk::Pipeline,
     mesh_blend_instanced: vk::Pipeline,
@@ -135,12 +136,28 @@ struct Attachments {
     store_color: bool,
     color: Option<Image>,
     depth: Image,
-    water_depth_set: vk::DescriptorSet,
+    water_set: vk::DescriptorSet,
+    water_radiance_view: vk::ImageView,
+}
+
+#[derive(Clone, Copy)]
+struct ShadowView {
+    matrix: glam::Mat4,
+    /// 1 is the primary sun, 2 and up reference additional lights.
+    light: u32,
 }
 
 pub struct Renderer {
+    /// Hardware RT capability boundary. The draw path remains raster until
+    /// acceleration-structure and SBT resources are supplied by kit_radiance.
+    ray: kit_radiance::Backend,
+    water_rt: Option<kit_radiance::Pipeline>,
+    water_rt_sets: Vec<vk::DescriptorSet>,
+    water_radiance_target: Option<kit_radiance::WaterRadianceTarget>,
+    water_radiance_initialized: bool,
     /// Post-processing resources (created the first time a volume is active).
     post: Option<post::PostGpu>,
+    shadow: Option<post::ShadowGpu>,
     /// Interface drawing (created the first time a game shows one).
     ui: Option<ui::UiGpu>,
     shader: ShaderModule,
@@ -182,6 +199,35 @@ pub struct Renderer {
 }
 
 impl Renderer {
+    /// Whether this renderer's Vulkan device can host a hardware RT pass.
+    ///
+    /// The raster water path remains authoritative until kit_radiance owns scene
+    /// acceleration structures and shader binding tables.
+    pub fn ray_tracing_available(&self) -> bool {
+        self.ray.status() == kit_radiance::Status::HardwareSupported
+    }
+
+    /// Opt in to the radiance water dispatch. Descriptor sets must follow the
+    /// `kit_radiance` water contract and include a TLAS plus storage output.
+    /// Leaving this unconfigured preserves the raster-only path.
+    pub fn enable_water_ray_pipeline(
+        &mut self,
+        gfx: &Gfx,
+        descriptor_set_layouts: &[vk::DescriptorSetLayout],
+    ) -> Result<()> {
+        self.water_rt = Some(kit_radiance::Pipeline::water(gfx, descriptor_set_layouts)?);
+        Ok(())
+    }
+
+    pub fn set_water_ray_descriptors(&mut self, descriptor_sets: Vec<vk::DescriptorSet>) {
+        self.water_rt_sets = descriptor_sets;
+    }
+
+    pub fn set_water_radiance_target(&mut self, target: Option<kit_radiance::WaterRadianceTarget>) {
+        self.water_radiance_target = target;
+        self.water_radiance_initialized = false;
+    }
+
     pub fn new(gfx: &Gfx) -> Result<Self> {
         let device = &gfx.device;
         let source = if gfx.caps.msaa == vk::SampleCountFlags::TYPE_1 {
@@ -192,11 +238,18 @@ impl Renderer {
         let shader = kit_graphics::compile_wgsl(gfx, &source, "kit builtin")?;
         unsafe {
             let set0_layout = device.create_descriptor_set_layout(
-                &vk::DescriptorSetLayoutCreateInfo::default().bindings(&[vk::DescriptorSetLayoutBinding::default()
-                    .binding(0)
-                    .descriptor_type(vk::DescriptorType::UNIFORM_BUFFER_DYNAMIC)
-                    .descriptor_count(1)
-                    .stage_flags(vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT)]),
+                &vk::DescriptorSetLayoutCreateInfo::default().bindings(&[
+                    vk::DescriptorSetLayoutBinding::default()
+                        .binding(0)
+                        .descriptor_type(vk::DescriptorType::UNIFORM_BUFFER_DYNAMIC)
+                        .descriptor_count(1)
+                        .stage_flags(vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT),
+                    vk::DescriptorSetLayoutBinding::default()
+                        .binding(1)
+                        .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
+                        .descriptor_count(1)
+                        .stage_flags(vk::ShaderStageFlags::FRAGMENT),
+                ]),
                 None,
             )?;
             let set1_layout = device.create_descriptor_set_layout(
@@ -223,11 +276,18 @@ impl Renderer {
                 None,
             )?;
             let water_layout = device.create_descriptor_set_layout(
-                &vk::DescriptorSetLayoutCreateInfo::default().bindings(&[vk::DescriptorSetLayoutBinding::default()
-                    .binding(0)
-                    .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
-                    .descriptor_count(1)
-                    .stage_flags(vk::ShaderStageFlags::FRAGMENT)]),
+                &vk::DescriptorSetLayoutCreateInfo::default().bindings(&[
+                    vk::DescriptorSetLayoutBinding::default()
+                        .binding(0)
+                        .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
+                        .descriptor_count(1)
+                        .stage_flags(vk::ShaderStageFlags::FRAGMENT),
+                    vk::DescriptorSetLayoutBinding::default()
+                        .binding(1)
+                        .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
+                        .descriptor_count(1)
+                        .stage_flags(vk::ShaderStageFlags::FRAGMENT),
+                ]),
                 None,
             )?;
             let layouts = [set0_layout, set1_layout, water_layout, grass_layout];
@@ -246,7 +306,7 @@ impl Renderer {
                         vk::DescriptorPoolSize { ty: vk::DescriptorType::UNIFORM_BUFFER_DYNAMIC, descriptor_count: 1 },
                         vk::DescriptorPoolSize {
                             ty: vk::DescriptorType::SAMPLED_IMAGE,
-                            descriptor_count: MAX_TEXTURES + 3,
+                            descriptor_count: MAX_TEXTURES + 4,
                         },
                         vk::DescriptorPoolSize { ty: vk::DescriptorType::SAMPLER, descriptor_count: MAX_TEXTURES },
                         vk::DescriptorPoolSize {
@@ -268,7 +328,7 @@ impl Renderer {
                 None,
             )?;
 
-            let ubo_size = UBO_STRIDE * (FRAMES * MAX_VIEWS_PER_FRAME) as u64;
+            let ubo_size = UBO_STRIDE * (2 * FRAMES * MAX_VIEWS_PER_FRAME) as u64;
             let ubo = Buffer::new(
                 gfx,
                 ubo_size,
@@ -316,7 +376,13 @@ impl Renderer {
             }
 
             let mut r = Self {
+                ray: kit_radiance::Backend::new(gfx),
+                water_rt: None,
+                water_rt_sets: Vec::new(),
+                water_radiance_target: None,
+                water_radiance_initialized: false,
                 post: None,
+                shadow: None,
                 ui: None,
                 shader,
                 set0_layout,
@@ -422,7 +488,7 @@ impl Renderer {
                 &PipelineDesc {
                     cull: vk::CullModeFlags::NONE,
                     samples: vk::SampleCountFlags::TYPE_1,
-                    ..base(c"vs_mesh", c"fs_mesh")
+                    ..base(c"vs_mesh", c"fs_shadow_mesh")
                 },
             )?;
             let mesh_instanced = kit_graphics::create_instanced_pipeline(
@@ -543,6 +609,15 @@ impl Renderer {
                 gfx,
                 &PipelineDesc { vertex: Some(terrain_vertex.clone()), ..base(c"vs_terrain", c"fs_terrain") },
             )?;
+            let shadow_terrain = kit_graphics::create_pipeline(
+                gfx,
+                &PipelineDesc {
+                    vertex: Some(terrain_vertex.clone()),
+                    cull: vk::CullModeFlags::NONE,
+                    samples: vk::SampleCountFlags::TYPE_1,
+                    ..base(c"vs_terrain", c"fs_shadow_terrain")
+                },
+            )?;
             let terrain_wire = if gfx.caps.wireframe {
                 Some(kit_graphics::create_pipeline(
                     gfx,
@@ -563,6 +638,7 @@ impl Renderer {
                     terrain_wire,
                     mesh,
                     shadow_mesh,
+                    shadow_terrain,
                     mesh_blend,
                     mesh_instanced,
                     mesh_blend_instanced,
@@ -587,11 +663,16 @@ impl Renderer {
         extent: vk::Extent2D,
         store_color: bool,
     ) -> Result<usize> {
-        if let Some(i) = self
-            .attachments
-            .iter()
-            .position(|a| a.format == format && a.extent == extent && a.store_color == store_color)
-        {
+        let radiance_view = self
+            .water_radiance_target
+            .filter(|target| target.extent == extent)
+            .map_or(self.white.image.view, |target| target.view);
+        if let Some(i) = self.attachments.iter().position(|a| {
+            a.format == format
+                && a.extent == extent
+                && a.store_color == store_color
+                && a.water_radiance_view == radiance_view
+        }) {
             return Ok(i);
         }
         // Keep a few sizes (main view + previews); drop the oldest beyond that.
@@ -601,7 +682,7 @@ impl Renderer {
             if let Some(mut c) = old.color.take() {
                 c.destroy(gfx);
             }
-            unsafe { gfx.device.free_descriptor_sets(self.pool, &[old.water_depth_set])? };
+            unsafe { gfx.device.free_descriptor_sets(self.pool, &[old.water_set])? };
             old.depth.destroy(gfx);
         }
         let color = if self.samples != vk::SampleCountFlags::TYPE_1 {
@@ -630,24 +711,44 @@ impl Renderer {
             self.samples,
             "depth",
         )?;
-        let water_depth_set = unsafe {
+        let water_set = unsafe {
             let set = gfx.device.allocate_descriptor_sets(
                 &vk::DescriptorSetAllocateInfo::default().descriptor_pool(self.pool).set_layouts(&[self.water_layout]),
             )?[0];
-            let info = [vk::DescriptorImageInfo::default()
-                .image_view(depth.view)
-                .image_layout(vk::ImageLayout::DEPTH_STENCIL_READ_ONLY_OPTIMAL)];
+            let info = [
+                vk::DescriptorImageInfo::default()
+                    .image_view(depth.view)
+                    .image_layout(vk::ImageLayout::DEPTH_STENCIL_READ_ONLY_OPTIMAL),
+                vk::DescriptorImageInfo::default()
+                    .image_view(radiance_view)
+                    .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL),
+            ];
             gfx.device.update_descriptor_sets(
-                &[vk::WriteDescriptorSet::default()
-                    .dst_set(set)
-                    .dst_binding(0)
-                    .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
-                    .image_info(&info)],
+                &[
+                    vk::WriteDescriptorSet::default()
+                        .dst_set(set)
+                        .dst_binding(0)
+                        .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
+                        .image_info(&info[0..1]),
+                    vk::WriteDescriptorSet::default()
+                        .dst_set(set)
+                        .dst_binding(1)
+                        .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
+                        .image_info(&info[1..2]),
+                ],
                 &[],
             );
             set
         };
-        self.attachments.push(Attachments { format, extent, store_color, color, depth, water_depth_set });
+        self.attachments.push(Attachments {
+            format,
+            extent,
+            store_color,
+            color,
+            depth,
+            water_set,
+            water_radiance_view: radiance_view,
+        });
         Ok(self.attachments.len() - 1)
     }
 
@@ -1167,9 +1268,11 @@ impl Renderer {
         } else {
             None
         };
+        self.ensure_shadow_resources(gfx)?;
+        let shadow_matrix = self.render_scene_shadow(gfx, cmd, slot, view, world)?;
         match frame {
-            None => self.draw_scene(gfx, cmd, slot, target, view, world, false).map(|_| ()),
-            Some(frame) => self.render_post(gfx, cmd, slot, target, view, world, &frame),
+            None => self.draw_scene(gfx, cmd, slot, target, view, world, false, shadow_matrix).map(|_| ()),
+            Some(frame) => self.render_post(gfx, cmd, slot, target, view, world, &frame, shadow_matrix),
         }
     }
 
@@ -1177,7 +1280,7 @@ impl Renderer {
     /// `keep_depth` stores the depth buffer for post-processing. Returns the
     /// attachment set used.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn draw_scene(
+    fn draw_scene(
         &mut self,
         gfx: &Gfx,
         cmd: vk::CommandBuffer,
@@ -1186,12 +1289,24 @@ impl Renderer {
         view: &View,
         world: &World,
         keep_depth: bool,
+        shadow_matrix: Option<ShadowView>,
     ) -> Result<usize> {
+        let mut water_radiance_written = false;
         self.pipelines_for(gfx, target.format)?;
         self.prepare_material_pipelines(gfx, target.format);
         self.prepare_terrain_grass_pipelines(gfx, world, target.format);
         let resources = world.try_resource::<Resources>();
-        let list = draw::draw_list(world, view, |asset| resources.as_ref().and_then(|r| self.imported(r, asset)));
+        let mut list = draw::draw_list(world, view, |asset| resources.as_ref().and_then(|r| self.imported(r, asset)));
+        let water_radiance_enabled = self.water_rt.is_some()
+            && !self.water_rt_sets.is_empty()
+            && self.water_radiance_target.is_some_and(|radiance| radiance.extent == target.extent);
+        if water_radiance_enabled {
+            for item in &mut list.blended {
+                if item.geometry == Geometry::Water {
+                    item.uniforms.emission[3] = 1.0;
+                }
+            }
+        }
         let (opaque, mut instances) = draw::batches(&list.opaque, true);
         let (mut blended, blended_instances) = draw::batches(&list.blended, false);
         let has_water = blended.iter().any(|batch| batch.item.geometry == Geometry::Water);
@@ -1223,7 +1338,11 @@ impl Renderer {
         };
         let device = &gfx.device;
 
-        let uniforms = draw::frame_uniforms(world, view);
+        let mut uniforms = draw::frame_uniforms(world, view);
+        if let Some(shadow) = shadow_matrix {
+            uniforms.shadow_view_proj = shadow.matrix.to_cols_array_2d();
+            uniforms.light_dir[3] = shadow.light as f32;
+        }
         let offset = slot as u64 * UBO_STRIDE;
         self.ubo.write(offset as usize, std::slice::from_ref(&uniforms));
 
@@ -1534,6 +1653,36 @@ impl Renderer {
 
             if has_water {
                 device.cmd_end_rendering(cmd);
+                if let Some(pipeline) = &self.water_rt {
+                    if !self.water_rt_sets.is_empty() {
+                        if self.water_radiance_initialized {
+                            if let Some(radiance) = self.water_radiance_target.filter(|r| r.extent == target.extent) {
+                                gfx.image_barrier(
+                                    cmd,
+                                    radiance.image,
+                                    vk::ImageAspectFlags::COLOR,
+                                    vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+                                    vk::ImageLayout::GENERAL,
+                                    (vk::PipelineStageFlags::FRAGMENT_SHADER, vk::AccessFlags::SHADER_READ),
+                                    (vk::PipelineStageFlags::RAY_TRACING_SHADER_KHR, vk::AccessFlags::SHADER_WRITE),
+                                );
+                            }
+                        }
+                        pipeline.dispatch(cmd, &self.water_rt_sets, target.extent.width, target.extent.height);
+                        if let Some(radiance) = self.water_radiance_target.filter(|r| r.extent == target.extent) {
+                            gfx.image_barrier(
+                                cmd,
+                                radiance.image,
+                                vk::ImageAspectFlags::COLOR,
+                                vk::ImageLayout::GENERAL,
+                                vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+                                (vk::PipelineStageFlags::RAY_TRACING_SHADER_KHR, vk::AccessFlags::SHADER_WRITE),
+                                (vk::PipelineStageFlags::FRAGMENT_SHADER, vk::AccessFlags::SHADER_READ),
+                            );
+                            water_radiance_written = true;
+                        }
+                    }
+                }
                 let color_image = att.color.as_ref().map_or(target.image, |c| c.image);
                 gfx.image_barrier(
                     cmd,
@@ -1578,7 +1727,7 @@ impl Renderer {
                     vk::PipelineBindPoint::GRAPHICS,
                     self.layout,
                     2,
-                    &[att.water_depth_set],
+                    &[att.water_set],
                     &[],
                 );
             }
@@ -1608,13 +1757,22 @@ impl Renderer {
                 );
             }
         }
+        if water_radiance_written {
+            self.water_radiance_initialized = true;
+        }
         Ok(att_index)
     }
 
     pub fn destroy(&mut self, gfx: &Gfx) {
         gfx.wait_idle();
+        if let Some(mut pipeline) = self.water_rt.take() {
+            pipeline.destroy(gfx);
+        }
         if let Some(mut post) = self.post.take() {
             post.destroy(gfx);
+        }
+        if let Some(mut shadow) = self.shadow.take() {
+            shadow.destroy(gfx);
         }
         self.destroy_ui(gfx);
         for (_, mut material) in self.material_shaders.drain() {
@@ -1627,6 +1785,7 @@ impl Renderer {
                     p.terrain_wire,
                     Some(p.mesh),
                     Some(p.shadow_mesh),
+                    Some(p.shadow_terrain),
                     Some(p.mesh_blend),
                     Some(p.mesh_instanced),
                     Some(p.mesh_blend_instanced),
