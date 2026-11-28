@@ -5,24 +5,16 @@ id = "kit.shader"
 name = "Shaders"
 publisher = "kit"
 description = "Create and edit shaders and materials for Kit."
-version = "0.1.0"
+version = "0.1.1"
 channel = "alpha"
 license = "MIT"
-kit = ">=0.0.7"
+kit = ">=0.0.8"
 platforms = ["linux", "macos", "windows"]
-architectures = ["x86_64", "aarch64"]
-permissions = ["editor.ui", "project.read", "project.write", "native"]
+architectures = ["any"]
+permissions = ["project.read", "project.write"]
 documentation = "https://github.com/caraveo/kit/tree/main/circuit/shaders"
 repository = "https://github.com/caraveo/kit"
 release_notes = "NOTES.md"
-
-[entry.native]
-linux-x86_64 = "native/linux-x86_64/shaders.so"
-linux-aarch64 = "native/linux-aarch64/shaders.so"
-macos-x86_64 = "native/macos-x86_64/shaders.dylib"
-macos-aarch64 = "native/macos-aarch64/shaders.dylib"
-windows-x86_64 = "native/windows-x86_64/shaders.dll"
-windows-aarch64 = "native/windows-aarch64/shaders.dll"
 
 [[component]]
 id = "grass"

@@ -1,10 +1,8 @@
 # Shaders Circuit
 
-Shaders is under development and has no published release. The editor crate
-exports `kit_circuit_editor_main_v1` for KIT's native helper process. The host
-verifies the package signature and asks for consent before loading it. The
-prompt does not authenticate publisher identity; verify the key fingerprint
-independently. Cross-platform release builds are not available yet.
+The 0.1.1 release contains the platform-independent Water and Grass
+components. The optional native graph editor is not included until signed
+platform libraries are available.
 
 When the Shaders Circuit is installed and enabled, the main KIT editor will
 expose a **Shaders** button at the bottom right. It will activate the Circuit's
