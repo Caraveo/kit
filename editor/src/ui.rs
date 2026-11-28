@@ -590,7 +590,6 @@ fn apply(ed: &mut Editor, st: &mut UiState, actions: Vec<Action>) {
 /// Whether one of the editor's popup surfaces should be visible.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PopupKind {
-    Script,
     NewAsset,
     RenameAsset,
     DeleteAsset,
@@ -603,11 +602,8 @@ pub enum PopupKind {
     Help,
 }
 
-pub fn popup_kinds(st: &UiState, ed: &Editor) -> Vec<PopupKind> {
+pub fn popup_kinds(st: &UiState, _ed: &Editor) -> Vec<PopupKind> {
     let mut kinds = Vec::new();
-    if ed.active_script.is_some() {
-        kinds.push(PopupKind::Script);
-    }
     if st.new_asset.is_some() {
         kinds.push(PopupKind::NewAsset);
     }
@@ -641,9 +637,8 @@ pub fn popup_kinds(st: &UiState, ed: &Editor) -> Vec<PopupKind> {
     kinds
 }
 
-pub fn close_popup(kind: PopupKind, st: &mut UiState, ed: &mut Editor) {
+pub fn close_popup(kind: PopupKind, st: &mut UiState, _ed: &mut Editor) {
     match kind {
-        PopupKind::Script => ed.active_script = None,
         PopupKind::NewAsset => st.new_asset = None,
         PopupKind::RenameAsset => st.rename_asset = None,
         PopupKind::DeleteAsset => st.delete_asset = None,
@@ -660,7 +655,6 @@ pub fn close_popup(kind: PopupKind, st: &mut UiState, ed: &mut Editor) {
 pub fn draw_popup(root: &mut Ui, ed: &mut Editor, st: &mut UiState, kind: PopupKind) {
     let ctx = root.ctx().clone();
     match kind {
-        PopupKind::Script => code::script_window(&ctx, ed),
         PopupKind::NewAsset => new_asset_dialog(&ctx, ed, st),
         PopupKind::RenameAsset => rename_asset_dialog(&ctx, ed, st),
         PopupKind::DeleteAsset => delete_asset_dialog(&ctx, ed, st),
@@ -980,6 +974,23 @@ pub fn draw(root: &mut Ui, ed: &mut Editor, st: &mut UiState, detached: bool) {
                                 st.viewport_focused = false;
                             }
                         }
+                        let script_preview = st
+                            .asset_preview
+                            .as_ref()
+                            .filter(|preview| preview.is_script())
+                            .map(|preview| (preview.path.clone(), preview.editing()));
+                        if let Some((path, editing)) = script_preview {
+                            ui.separator();
+                            ui.add(
+                                egui::Label::new(RichText::new(path).color(MUTED()).size(12.0).monospace())
+                                    .truncate(),
+                            );
+                            if ui.selectable_label(editing, "Edit").clicked() {
+                                if let Some(preview) = st.asset_preview.as_mut() {
+                                    preview.set_editing(!editing);
+                                }
+                            }
+                        }
                         if st.center_diagram.is_some() {
                             ui.label(RichText::new("Diagram View").strong());
                         } else if !st.preview_open && st.interface.is_some() {
@@ -1022,7 +1033,6 @@ pub fn draw(root: &mut Ui, ed: &mut Editor, st: &mut UiState, detached: bool) {
     welcome(&ctx, ed, st);
     notice(&ctx, ed);
     if !st.native_popups {
-        code::script_window(&ctx, ed);
         new_asset_dialog(&ctx, ed, st);
         rename_asset_dialog(&ctx, ed, st);
         delete_asset_dialog(&ctx, ed, st);
@@ -1080,7 +1090,9 @@ fn shortcuts(ctx: &egui::Context, ed: &mut Editor, st: &mut UiState) {
     });
     if save {
         if script_focused {
-            if let Some(i) = ed.active_script {
+            if let Some(preview) = st.asset_preview.as_mut().filter(|preview| preview.editing()) {
+                preview.save_edit(ed);
+            } else if let Some(i) = ed.active_script {
                 ed.save_script(i);
             }
         } else if let Some(interface) = st.interface.as_mut() {
@@ -1558,7 +1570,7 @@ fn activate_search_item(item: SearchItem, ed: &mut Editor, st: &mut UiState) {
                 ed.report(Err(error));
             }
         }
-        SearchAction::OpenScript(path) => ed.open_script(&path),
+        SearchAction::OpenScript(path) => st.preview_asset(ed, &path),
         SearchAction::OpenInterface(path) => open_interface_asset(ed, st, &path),
         SearchAction::PreviewAsset(path) => st.preview_asset(ed, &path),
         SearchAction::View(pane) => st.toggle_pane(ed, pane),
@@ -2377,7 +2389,7 @@ fn assets(ui: &mut Ui, ed: &mut Editor, st: &mut UiState) {
                             open_interface_asset(ed, st, &path);
                         } else if active_preview && (r.double_clicked() || r.triple_clicked()) {
                             match group.name {
-                                "Scripts" => ed.open_script(&path),
+                                "Scripts" => st.preview_asset(ed, &path),
                                 "Interface" => {
                                     open_interface_asset(ed, st, &path);
                                 }

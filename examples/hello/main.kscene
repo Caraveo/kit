@@ -43,7 +43,7 @@
       },
       "audio": {
         "clip": "sounds/Ship-Engine.mp3",
-        "volume": 1.26,
+        "volume": 1.87,
         "pitch": 1.0,
         "looping": false,
         "play_on_start": true,
@@ -105,6 +105,9 @@
             "max_distance": 100.0
           }
         }
+      },
+      "diagram": {
+        "graph": "diagrams/ship.kdiagram"
       },
       "realtime": {
         "animation": true,
@@ -452,12 +455,49 @@
     },
     {
       "id": 9,
+      "name": "Asteroid",
+      "transform": {
+        "translation": [
+          3.0,
+          1.0,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "model": {
+        "mesh": "Cube",
+        "animation_speed": 1.0,
+        "animation_loop": true,
+        "animation_enabled": true,
+        "color": [
+          0.76,
+          0.66,
+          1.0,
+          1.0
+        ],
+        "texture": "",
+        "unlit": false,
+        "visible": true
+      }
+    },
+    {
+      "id": 10,
       "name": "Entity",
       "transform": {
         "translation": [
-          1.0,
-          0.5,
-          2.0
+          -4.427761,
+          -2.5707011,
+          6.058962
         ],
         "rotation": [
           0.0,

@@ -14,3 +14,10 @@ version = "0.1.1"
 sha256 = "54eb3d589c81e22a9504beeff41380abf8ec4e6c8e0896985fc5ac3b37bec854"
 source = "local build of circuit/multiplayer"
 enabled = true
+
+[[circuit]]
+id = "kit.publish"
+version = "0.1.0"
+sha256 = "68126bf368a25e9495d052da9e446cded34a320ba42e779d746653ba1a632fa8"
+source = "https://circuit.kitgameengine.win/api/v1/circuits/kit.publish/releases/0.1.0/download"
+enabled = true

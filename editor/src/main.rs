@@ -365,7 +365,6 @@ impl EditorApp {
             // These match the egui window/modal content widths plus their
             // frame margins. Keep the native surface from adding blank space
             // around the prompt.
-            PopupKind::Script => ((640, 600), (560, 520)),
             PopupKind::NewAsset => ((404, 220), (380, 190)),
             PopupKind::RenameAsset => ((484, 250), (450, 220)),
             PopupKind::DeleteAsset => ((464, 220), (430, 190)),
@@ -385,7 +384,7 @@ impl EditorApp {
             .with_title("Kit")
             .with_transparent(true)
             .with_decorations(false)
-            .with_resizable(kind == PopupKind::Script)
+            .with_resizable(false)
             .with_inner_size(LogicalSize::new(width, height))
             .with_min_inner_size(LogicalSize::new(min_width, min_height))
             .with_window_icon(app_icon());

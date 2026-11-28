@@ -1,0 +1,126 @@
+{
+  "version": 1,
+  "entities": [
+    {
+      "id": 0,
+      "name": "Ship",
+      "transform": {
+        "translation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "rotation": [
+          4.374027e-8,
+          1.8424438e-15,
+          -4.2122373e-8,
+          1.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "model": {
+        "mesh": "Cube",
+        "mesh_asset": "models/Ship_20261126_105349_215757/Ship.kmodel",
+        "animation_speed": 1.0,
+        "animation_loop": true,
+        "animation_enabled": true,
+        "color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "texture": "",
+        "unlit": false,
+        "visible": true
+      },
+      "script": {
+        "path": "scripts/Ship.x"
+      },
+      "audio": {
+        "clip": "sounds/Ship-Engine.mp3",
+        "volume": 1.87,
+        "pitch": 1.0,
+        "looping": false,
+        "play_on_start": true,
+        "spatial": true,
+        "min_distance": 1.0,
+        "max_distance": 20.0,
+        "rolloff": "Smooth"
+      },
+      "post_volume": {
+        "shape": "Sphere",
+        "affect": "Camera",
+        "priority": 0,
+        "blend_distance": 2.0,
+        "weight": 1.0,
+        "effects": {
+          "color": {
+            "mode": "On",
+            "saturation": 1.03,
+            "contrast": 1.5,
+            "temperature": -0.08
+          },
+          "exposure": {
+            "mode": "Inherit",
+            "ev": 0.0,
+            "tonemap": "Filmic"
+          },
+          "glow": {
+            "mode": "On",
+            "threshold": 0.0,
+            "intensity": 2.63,
+            "radius": 0.6
+          },
+          "focus": {
+            "mode": "Inherit",
+            "distance": 10.0,
+            "range": 4.0,
+            "strength": 1.0
+          },
+          "ambient": {
+            "mode": "Inherit",
+            "radius": 0.6,
+            "strength": 1.0,
+            "quality": "Medium"
+          },
+          "image": {
+            "mode": "Inherit",
+            "fxaa": true,
+            "sharpen": 0.3
+          },
+          "fog": {
+            "mode": "Inherit",
+            "density": 0.0,
+            "tint": [
+              1.0,
+              1.0,
+              1.0
+            ],
+            "scattering": 0.0,
+            "max_distance": 100.0
+          }
+        }
+      },
+      "realtime": {
+        "animation": true,
+        "extrapolate": false,
+        "interpolate": true,
+        "lifetime": "temporary",
+        "per_player": true,
+        "position": true,
+        "rate": 0,
+        "rotation": true,
+        "scale": false,
+        "scope": "sector",
+        "sculpt": false,
+        "transferable": false,
+        "velocity": false
+      }
+    }
+  ]
+}

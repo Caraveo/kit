@@ -32,6 +32,8 @@ pub struct AssetPreview {
     content: Content,
     orbit: Vec2,
     zoom: f32,
+    editing: bool,
+    edit_original: Option<String>,
 }
 
 impl AssetPreview {
@@ -44,7 +46,54 @@ impl AssetPreview {
             Ok(_) => Content::Loading(receiver),
             Err(error) => Content::Error(error.to_string()),
         };
-        Self { path: path.to_owned(), content, orbit: Vec2::new(-0.6, 0.3), zoom: 1.0 }
+        Self {
+            path: path.to_owned(),
+            content,
+            orbit: Vec2::new(-0.6, 0.3),
+            zoom: 1.0,
+            editing: false,
+            edit_original: None,
+        }
+    }
+
+    pub fn is_script(&self) -> bool {
+        preview::extension(&self.path) == "x"
+    }
+
+    pub fn editing(&self) -> bool {
+        self.editing
+    }
+
+    pub fn set_editing(&mut self, editing: bool) {
+        if !self.is_script() || self.editing == editing {
+            return;
+        }
+        if editing {
+            if let Content::Text { text, .. } = &self.content {
+                self.edit_original = Some(text.clone());
+                self.editing = true;
+            }
+        } else {
+            if let (Some(original), Content::Text { text, .. }) = (&self.edit_original, &mut self.content) {
+                text.clone_from(original);
+            }
+            self.edit_original = None;
+            self.editing = false;
+        }
+    }
+
+    pub fn save_edit(&mut self, ed: &mut Editor) {
+        if let Content::Text { text, .. } = &self.content {
+            if let Some(project) = ed.project.as_ref() {
+                match project.resources.write_text(&self.path, text) {
+                    Ok(()) => {
+                        self.edit_original = Some(text.clone());
+                        ed.notify(format!("Saved {}", self.path));
+                    }
+                    Err(error) => ed.report(Err(error)),
+                }
+            }
+        }
     }
 
     pub fn show(&mut self, ui: &mut Ui, ed: &mut Editor) {
@@ -57,8 +106,14 @@ impl AssetPreview {
                 }
             }
         }
+        let mut save = false;
+        let mut cancel = false;
+        let is_script = self.is_script();
+        let editing = self.editing();
         ui.push_id(&self.path, |ui| {
-            ui.label(RichText::new(&self.path).color(MUTED()).size(12.0));
+            if !is_script {
+                ui.label(RichText::new(&self.path).color(MUTED()).size(12.0));
+            }
             ui.add_space(8.0);
             match &mut self.content {
                 Content::Loading(_) => {
@@ -179,11 +234,55 @@ impl AssetPreview {
                             show_markdown(ui, text);
                         }
                         TextFormat::Script => {
-                            ui.add(
-                                egui::Label::new(crate::code::highlight(text))
-                                    .selectable(true)
-                                    .wrap_mode(egui::TextWrapMode::Extend),
-                            );
+                            if editing {
+                                let line_count = text.lines().count().max(1);
+                                ui.horizontal(|ui| {
+                                    if ui.button("Save").clicked() {
+                                        save = true;
+                                    }
+                                    if ui.button("Cancel").clicked() {
+                                        cancel = true;
+                                    }
+                                });
+                                egui::ScrollArea::both()
+                                    .id_salt(("script_editor", &self.path))
+                                    .auto_shrink([false, false])
+                                    .show(ui, |ui| {
+                                        ui.horizontal_top(|ui| {
+                                            ui.vertical(|ui| {
+                                                for line in 1..=line_count {
+                                                    ui.label(
+                                                        RichText::new(format!("{line:>4}"))
+                                                            .monospace()
+                                                            .color(MUTED()),
+                                                    );
+                                                }
+                                            });
+                                            ui.separator();
+                                            let mut layouter =
+                                                |ui: &egui::Ui, text: &dyn egui::TextBuffer, wrap: f32| {
+                                                    let mut job = crate::code::highlight(text.as_str());
+                                                    job.wrap.max_width = wrap;
+                                                    ui.fonts_mut(|fonts| fonts.layout_job(job))
+                                                };
+                                            ui.add(
+                                                egui::TextEdit::multiline(text)
+                                                    .id(egui::Id::new("x_code_editor"))
+                                                    .code_editor()
+                                                    .desired_width(ui.available_width().max(520.0))
+                                                    .desired_rows(line_count)
+                                                    .lock_focus(true)
+                                                    .layouter(&mut layouter),
+                                            );
+                                        });
+                                    });
+                            } else {
+                                ui.add(
+                                    egui::Label::new(crate::code::highlight(text))
+                                        .selectable(true)
+                                        .wrap_mode(egui::TextWrapMode::Extend),
+                                );
+                            }
                         }
                         TextFormat::Plain => {
                             let mut text = text.as_str();
@@ -204,6 +303,13 @@ impl AssetPreview {
                 }
             }
         });
+        if cancel {
+            self.set_editing(false);
+        }
+        if save {
+            self.save_edit(ed);
+            self.set_editing(false);
+        }
     }
 }
 
