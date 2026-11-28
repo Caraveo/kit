@@ -157,6 +157,23 @@ pub fn window(ctx: &egui::Context, ed: &mut Editor, win: &mut SettingsWindow) {
                     ui.checkbox(&mut draft.rex.friendly, "Friendly Rex")
                         .on_hover_text("Use puppy artwork, emoji, and playful labels");
                 }
+                let mcp_installed = ed
+                    .project
+                    .as_ref()
+                    .and_then(|project| kit_circuit::install::installed(project.root()).ok())
+                    .is_some_and(|circuits| circuits.iter().any(|c| c.lock.id == "kit.mcp"));
+                if mcp_installed {
+                    ui.separator();
+                    crate::widgets::section_label(ui, "MCP (KIT AUTOMATION)");
+                    ui.checkbox(&mut draft.mcp.enabled, "Enable local MCP");
+                    ui.checkbox(&mut draft.mcp.auto_start, "Start MCP automatically")
+                        .on_hover_text("Starts the local STDIO server when this project opens.");
+                    ui.label(
+                        RichText::new("External AI clients connect through kit-mcp --stdio. MCP is project-local and has no network listener.")
+                            .size(11.0)
+                            .color(MUTED()),
+                    );
+                }
             }
             ui.add_space(10.0);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

@@ -78,6 +78,21 @@ impl Default for RexSection {
     }
 }
 
+/// Local MCP bridge settings. MCP remains inert unless the project has the
+/// `kit.mcp` Circuit installed and enabled.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct McpSection {
+    pub enabled: bool,
+    pub auto_start: bool,
+}
+
+impl Default for McpSection {
+    fn default() -> Self {
+        Self { enabled: true, auto_start: true }
+    }
+}
+
 /// Contents of `kit.project`.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
@@ -86,6 +101,7 @@ pub struct ProjectConfig {
     pub display: DisplaySection,
     pub physics: PhysicsSection,
     pub rex: RexSection,
+    pub mcp: McpSection,
 }
 
 impl ProjectConfig {
