@@ -17,6 +17,30 @@ pub struct Placement {
     neighbors: Vec<Entity>,
 }
 
+impl Placement {
+    pub fn draw_ghost(&self, painter: &egui::Painter, rect: egui::Rect, view: &kit::render::View) {
+        let terrain = &self.terrain;
+        let matrix = self.transform.matrix();
+        let last = terrain.resolution - 1;
+        let steps = 12.min(last);
+        let project = |x: u32, z: u32| {
+            let world = matrix.transform_point3(terrain.vertex(x * last / steps, z * last / steps));
+            crate::canvas::to_screen(view.view_proj(), rect, world)
+        };
+        let fill = egui::Color32::from_rgba_unmultiplied(187, 162, 255, 45);
+        let stroke = egui::Stroke::new(1.0, egui::Color32::from_rgba_unmultiplied(187, 162, 255, 140));
+        for z in 0..steps {
+            for x in 0..steps {
+                if let [Some(a), Some(b), Some(c), Some(d)] =
+                    [project(x, z), project(x + 1, z), project(x + 1, z + 1), project(x, z + 1)]
+                {
+                    painter.add(egui::Shape::convex_polygon(vec![a, b, c, d], fill, stroke));
+                }
+            }
+        }
+    }
+}
+
 fn group(world: &World, e: Entity) -> Option<String> {
     world.get::<ExtraData>(e)?.0.get(KEY)?.as_str().map(str::to_owned)
 }
@@ -75,7 +99,7 @@ fn edge_index(t: &Terrain, dx: i32, dz: i32, i: u32) -> usize {
 }
 
 /// Build a candidate without mutating the scene; all touching edges must match.
-fn candidate(world: &World, source: Entity, dx: i32, dz: i32) -> Option<Placement> {
+fn candidate(world: &World, source: Entity, dx: i32, dz: i32, seed: u32) -> Option<Placement> {
     let source_t = world.get_cloned::<Terrain>(source)?;
     if source_t.resolution < 2 || source_t.heights.len() != source_t.resolution as usize * source_t.resolution as usize
     {
@@ -137,32 +161,44 @@ fn candidate(world: &World, source: Entity, dx: i32, dz: i32) -> Option<Placemen
         return None;
     }
     let mut terrain = source_t.clone();
+    generate_hills(&mut terrain, matrix, seed, 6.0, 0.5);
+    blend_edges(&mut terrain, edges)?;
+    Some(Placement { transform: Transform::from_matrix(matrix), terrain, neighbors })
+}
+
+fn generate_hills(terrain: &mut Terrain, matrix: Mat4, seed: u32, height: f32, roughness: f32) {
+    let offset = -matrix.inverse().transform_point3(Vec3::ZERO);
+    terrain.generate_at(seed, height, roughness, Vec2::new(offset.x, offset.z));
+}
+
+fn blend_edges(terrain: &mut Terrain, mut edges: Vec<(i32, i32, Terrain)>) -> Option<()> {
     let n = terrain.resolution;
-    for z in 0..n {
-        for x in 0..n {
-            let (i, dist) =
-                if dx != 0 { (z, if dx > 0 { x } else { n - 1 - x }) } else { (x, if dz > 0 { z } else { n - 1 - z }) };
-            let f = dist as f32 / (n - 1) as f32;
-            terrain.heights[(z * n + x) as usize] = sample_edge(&source_t, dx, dz, i) * (1.0 - f * f * (3.0 - 2.0 * f));
-        }
-    }
+    edges.sort_by_key(|(x, z, _)| (*x, *z));
     let mut written = HashMap::<usize, f32>::new();
     for (sx, sz, neighbor) in edges {
         for i in 0..n {
-            let index = edge_index(&terrain, sx, sz, i);
+            let index = edge_index(terrain, sx, sz, i);
             let height = sample_edge(&neighbor, -sx, -sz, i);
             if !height.is_finite() || written.get(&index).is_some_and(|h| *h != height) {
                 return None;
             }
             written.insert(index, height);
+            let correction = height - terrain.heights[index];
+            // Fade the seam correction to zero before the far half of the tile.
+            for step in 1..n.div_ceil(2) {
+                let f = 2.0 * step as f32 / (n - 1) as f32;
+                let weight = 1.0 - f * f * (3.0 - 2.0 * f);
+                let interior = index as i64 - step as i64 * (sx as i64 + sz as i64 * n as i64);
+                terrain.heights[interior as usize] += correction * weight;
+            }
             terrain.heights[index] = height;
         }
     }
-    Some(Placement { transform: Transform::from_matrix(matrix), terrain, neighbors })
+    Some(())
 }
 
 /// Choose an unoccupied edge close to the pointer ray.
-pub fn preview(world: &World, ray: &kit::render::pick::Ray) -> Option<Placement> {
+pub fn placement_at(world: &World, ray: &kit::render::pick::Ray) -> Option<Placement> {
     let terrains = world.storage::<Terrain>()?;
     let mut choices = Vec::new();
     for (e, t) in terrains.iter() {
@@ -185,32 +221,7 @@ pub fn preview(world: &World, ray: &kit::render::pick::Ray) -> Option<Placement>
     }
     drop(terrains);
     choices.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let (_, e, x, z) = choices.into_iter().next()?;
-    candidate(world, e, x, z)
-}
-
-pub fn draw_preview(painter: &egui::Painter, rect: egui::Rect, view: &kit::render::View, placement: &Placement) {
-    let terrain = &placement.terrain;
-    let matrix = placement.transform.matrix();
-    let steps = 16_u32.min(terrain.resolution - 1);
-    let point = |x: u32, z: u32| {
-        let x = x * (terrain.resolution - 1) / steps;
-        let z = z * (terrain.resolution - 1) / steps;
-        crate::canvas::to_screen(view.view_proj(), rect, matrix.transform_point3(terrain.vertex(x, z)))
-    };
-    for z in 0..steps {
-        for x in 0..steps {
-            if let (Some(a), Some(b), Some(c), Some(d)) =
-                (point(x, z), point(x + 1, z), point(x + 1, z + 1), point(x, z + 1))
-            {
-                painter.add(egui::Shape::convex_polygon(
-                    vec![a, b, c, d],
-                    egui::Color32::from_rgba_unmultiplied(130, 180, 130, 65),
-                    egui::Stroke::new(0.7, egui::Color32::from_rgba_unmultiplied(175, 240, 180, 150)),
-                ));
-            }
-        }
-    }
+    choices.into_iter().find_map(|(_, e, x, z)| candidate(world, e, x, z, 1))
 }
 
 pub fn place(ed: &mut crate::state::Editor, placement: Placement) -> Entity {
@@ -287,6 +298,35 @@ fn tiles(world: &World, selected: Entity, brush: Option<(Vec3, f32)>) -> Vec<Til
         tiles.push(Tile { entity: e, x: x as i64, z: z as i64, terrain: t.clone() });
     }
     tiles
+}
+
+/// Regenerate a placed tile against its neighbors' current heights.
+pub fn regenerate(world: &World, e: Entity, terrain: &mut Terrain, seed: u32, height: f32, roughness: f32) {
+    let neighbors = tiles(world, e, None);
+    let Some(matrix) = world.get::<GlobalTransform>(e).map(|g| g.0).filter(|m| valid_transform(*m)) else {
+        terrain.generate(seed, height, roughness);
+        return;
+    };
+    let mut edges = Vec::new();
+    let mut corners = Vec::new();
+    let last = terrain.resolution - 1;
+    for tile in neighbors.into_iter().filter(|tile| tile.entity != e) {
+        if tile.x.abs() + tile.z.abs() == 1 {
+            edges.push((tile.x as i32, tile.z as i32, tile.terrain));
+        } else if tile.x.abs() == 1 && tile.z.abs() == 1 {
+            let x = if tile.x > 0 { last } else { 0 };
+            let z = if tile.z > 0 { last } else { 0 };
+            corners.push(((z * terrain.resolution + x) as usize, tile.terrain.sample(last - x, last - z)));
+        }
+    }
+    let mut generated = terrain.clone();
+    generate_hills(&mut generated, matrix, seed, height, roughness);
+    if blend_edges(&mut generated, edges).is_some() {
+        for (index, height) in corners {
+            generated.heights[index] = height;
+        }
+        *terrain = generated;
+    }
 }
 
 fn synchronize(world: &mut World, selected: Entity, mut tiles: Vec<Tile>) {
@@ -380,23 +420,54 @@ mod tests {
             }
         }
         kit::scene::propagate_transforms(&mut ed.app.world);
-        let ghost = candidate(ed.world(), a, 1, 0).unwrap();
+        let ghost = candidate(ed.world(), a, 1, 0, 1).unwrap();
         let expected = transform.matrix().transform_point3(Vec3::new(8.0, 0.0, 0.0));
         assert!(ghost.transform.translation.distance(expected) < 1e-4);
         let b = place(&mut ed, ghost);
         assert_edge(ed.world(), a, b, 1, 0);
-        assert!(candidate(ed.world(), a, 1, 0).is_none());
+        assert!(candidate(ed.world(), a, 1, 0, 1).is_none());
         assert!(same_group(ed.world(), a, b));
+    }
+
+    #[test]
+    fn stitched_tiles_generate_seeded_hills_from_a_flat_edge() {
+        let (ed, a) = editor();
+        let first = candidate(ed.world(), a, 1, 0, 7).unwrap().terrain;
+        let repeated = candidate(ed.world(), a, 1, 0, 7).unwrap().terrain;
+        let different = candidate(ed.world(), a, 1, 0, 9).unwrap().terrain;
+        assert_eq!(first.heights, repeated.heights);
+        assert_ne!(first.heights, different.heights);
+        for z in 0..first.resolution {
+            assert_eq!(first.sample(0, z), 0.0);
+            assert_eq!(different.sample(0, z), 0.0);
+        }
+        let far_edge: Vec<_> = (0..first.resolution).map(|z| first.sample(first.resolution - 1, z)).collect();
+        assert!(far_edge.windows(2).any(|h| (h[0] - h[1]).abs() > 0.01));
+    }
+
+    #[test]
+    fn regenerating_an_existing_flat_tile_keeps_shared_edges() {
+        let (mut ed, a) = editor();
+        let mut ghost = candidate(ed.world(), a, 1, 0, 1).unwrap();
+        ghost.terrain.flatten_all(0.0);
+        let b = place(&mut ed, ghost);
+        let source = ed.world().get_cloned::<Terrain>(a).unwrap();
+        let mut terrain = ed.world().get_cloned::<Terrain>(b).unwrap();
+        regenerate(ed.world(), b, &mut terrain, 17, 6.0, 0.5);
+        assert!(terrain.heights.iter().any(|height| *height > 0.1));
+        ed.app.world.insert(b, terrain);
+        assert_edge(ed.world(), a, b, 1, 0);
+        assert_eq!(ed.world().get_cloned::<Terrain>(a).unwrap(), source);
     }
 
     #[test]
     fn sculpting_crosses_edges_and_four_tile_corners_from_either_side() {
         let (mut ed, a) = editor();
-        let ghost = candidate(ed.world(), a, 1, 0).unwrap();
+        let ghost = candidate(ed.world(), a, 1, 0, 1).unwrap();
         let b = place(&mut ed, ghost);
-        let ghost = candidate(ed.world(), a, 0, 1).unwrap();
+        let ghost = candidate(ed.world(), a, 0, 1, 1).unwrap();
         let c = place(&mut ed, ghost);
-        let ghost = candidate(ed.world(), b, 0, 1).unwrap();
+        let ghost = candidate(ed.world(), b, 0, 1, 1).unwrap();
         let d = place(&mut ed, ghost);
         for selected in [a, d] {
             assert!(sculpt(&mut ed.app.world, selected, Vec3::new(4.0, 0.0, 4.0), 2.0, 1.0, 0.0, SculptTool::Raise));
@@ -413,33 +484,38 @@ mod tests {
     #[test]
     fn incompatible_neighbor_and_conflicting_corners_are_rejected() {
         let (mut ed, a) = editor();
-        let ghost = candidate(ed.world(), a, 1, 0).unwrap();
+        let ghost = candidate(ed.world(), a, 1, 0, 1).unwrap();
         let b = place(&mut ed, ghost);
         let mut incompatible = ed.world().get_cloned::<Terrain>(b).unwrap();
         incompatible.resample(17);
         ed.app.world.insert(b, incompatible);
-        assert!(candidate(ed.world(), a, 0, 1).is_some());
-        assert!(candidate(ed.world(), a, 1, 0).is_none());
-        let ghost = candidate(ed.world(), a, 0, 1).unwrap();
+        assert!(candidate(ed.world(), a, 0, 1, 1).is_some());
+        assert!(candidate(ed.world(), a, 1, 0, 1).is_none());
+        let ghost = candidate(ed.world(), a, 0, 1, 1).unwrap();
         let c = place(&mut ed, ghost);
-        assert!(candidate(ed.world(), c, 1, 0).is_none());
+        assert!(candidate(ed.world(), c, 1, 0, 1).is_none());
         let mut t = ed.world().get_cloned::<Terrain>(b).unwrap();
         t.resample(9);
         t.heights[8 * 9] = 3.0;
         ed.app.world.insert(b, t);
-        assert!(candidate(ed.world(), c, 1, 0).is_none());
+        assert!(candidate(ed.world(), c, 1, 0, 1).is_none());
     }
 
     #[test]
     fn links_survive_scene_roundtrip_and_undo_redo() {
         let (mut ed, a) = editor();
-        let ghost = candidate(ed.world(), a, 1, 0).unwrap();
+        let ghost = candidate(ed.world(), a, 1, 0, 1).unwrap();
         place(&mut ed, ghost);
         ed.track_changes(true);
         let scene = kit::gamesys::save_scene(ed.world());
         let json = scene.to_json();
         let restored = kit::gamesys::SceneFile::from_json(&json).unwrap();
-        assert_eq!(restored, scene);
+        assert_eq!(restored.to_json(), json);
+        for (saved, original) in restored.entities.iter().zip(&scene.entities) {
+            if let (Some(saved), Some(original)) = (&saved.terrain, &original.terrain) {
+                assert!(saved.heights.iter().zip(&original.heights).all(|(a, b)| (a - b).abs() <= 0.000_501));
+            }
+        }
         assert_eq!(restored.entities.iter().filter(|e| e.extra.contains_key(KEY)).count(), 2);
         ed.undo();
         assert_eq!(

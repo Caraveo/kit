@@ -107,6 +107,14 @@ pub fn inspector_sections(ui: &mut Ui, ed: &mut Editor, e: Entity) {
                 if !c.description.is_empty() {
                     ui.label(RichText::new(&c.description).size(11.0).color(MUTED()));
                 }
+                for preset in &m.presets {
+                    if ui.small_button(&preset.name).clicked() {
+                        for (key, value) in &preset.values {
+                            values.insert(key.clone(), value.clone());
+                        }
+                        edit = true;
+                    }
+                }
                 for f in &c.fields {
                     edit |= field(ui, (&c.id, &f.key), &f.key, &f.field, values);
                 }
@@ -221,11 +229,10 @@ fn secrets(ed: &Editor) -> Option<PathBuf> {
 
 /// Project menu items: one per enabled Circuit that has settings or a dashboard.
 pub fn project_menu(ui: &mut Ui, ed: &mut Editor, win: &mut SettingsWindow) {
-    let circuits: Vec<Manifest> =
-        active()
-            .into_iter()
-            .filter(|m| m.circuit.id != "kit.publish" && (!m.config.is_empty() || m.circuit.dashboard.is_some()))
-            .collect();
+    let circuits: Vec<Manifest> = active()
+        .into_iter()
+        .filter(|m| m.circuit.id != "kit.publish" && (!m.config.is_empty() || m.circuit.dashboard.is_some()))
+        .collect();
     for m in circuits {
         if ui
             .button(format!("{}…", m.circuit.name))
@@ -314,7 +321,6 @@ pub fn settings_window(ctx: &egui::Context, ed: &mut Editor, win: &mut SettingsW
             if !open {
                 win.open = None;
             }
-
         }
     }
 }

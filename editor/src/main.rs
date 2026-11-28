@@ -20,8 +20,8 @@ mod hooks;
 mod markdown;
 mod model_import;
 mod move_gizmo;
-mod new_project;
 mod native_circuit;
+mod new_project;
 mod preview;
 mod publish;
 mod rex_panel;
@@ -432,11 +432,8 @@ impl EditorApp {
 
     fn sync_popup(&mut self, event_loop: &ActiveEventLoop) -> Result<()> {
         let wanted = ui::popup_kinds(&self.ui, &self.editor);
-        let missing: Vec<_> = wanted
-            .iter()
-            .copied()
-            .filter(|kind| !self.popups.iter().any(|popup| popup.kind == *kind))
-            .collect();
+        let missing: Vec<_> =
+            wanted.iter().copied().filter(|kind| !self.popups.iter().any(|popup| popup.kind == *kind)).collect();
         let mut created = Vec::new();
         {
             let Some(gpu) = self.gpu.as_ref() else { return Ok(()) };
@@ -973,12 +970,8 @@ impl EditorApp {
         let Some(gpu) = self.gpu.as_mut() else { return Ok(()) };
         let raw = popup.egui_state.take_egui_input(&popup.window);
         let kind = popup.kind;
-        let mut output = popup
-            .egui_ctx
-            .run_ui(raw, |ui| ui::draw_popup(ui, &mut self.editor, &mut self.ui, kind));
-        popup
-            .egui_state
-            .handle_platform_output(&popup.window, std::mem::take(&mut output.platform_output));
+        let mut output = popup.egui_ctx.run_ui(raw, |ui| ui::draw_popup(ui, &mut self.editor, &mut self.ui, kind));
+        popup.egui_state.handle_platform_output(&popup.window, std::mem::take(&mut output.platform_output));
         let textures_set: Vec<_> = output.textures_delta.set.drain().collect();
         let textures_free: Vec<_> = output.textures_delta.free.drain().collect();
         for (id, deltas) in &textures_set {
@@ -1066,7 +1059,8 @@ impl ApplicationHandler for EditorApp {
                 WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Left, .. }
                     if popup.cursor_pos[1] <= 34.0 * popup.window.scale_factor()
                         && popup.cursor_pos[0]
-                            < (f64::from(popup.window.inner_size().width) - 48.0 * popup.window.scale_factor()).max(0.0) =>
+                            < (f64::from(popup.window.inner_size().width) - 48.0 * popup.window.scale_factor())
+                                .max(0.0) =>
                 {
                     let _ = popup.window.drag_window();
                 }

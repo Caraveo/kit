@@ -37,6 +37,9 @@ pub const ASSET_GROUPS: [AssetGroup; 11] = [
 
 /// Which group a file belongs to.
 pub fn asset_group(path: &str) -> Option<&'static AssetGroup> {
+    if matches!(path, "circuits/kit.shader/grass/GrassField.x" | "circuits/kit.shader/grass/GrassWind.x") {
+        return None;
+    }
     let ext = path.rsplit('.').next()?.to_ascii_lowercase();
     ASSET_GROUPS.iter().find(|g| g.extensions.contains(&ext.as_str()))
 }
@@ -980,11 +983,7 @@ impl Editor {
                 w.insert(e, Sprite { size: Vec2::ONE, ..Default::default() });
             }
             Preset::Camera => {
-                let mut ct = Transform::from_xyz(
-                    editor_camera_eye.x,
-                    editor_camera_eye.y,
-                    editor_camera_eye.z,
-                );
+                let mut ct = Transform::from_xyz(editor_camera_eye.x, editor_camera_eye.y, editor_camera_eye.z);
                 let target = if editor_camera_two_d {
                     Vec3::new(editor_camera_eye.x, editor_camera_eye.y, 0.0)
                 } else {
@@ -1417,6 +1416,8 @@ mod tests {
     #[test]
     fn assets_are_grouped_by_extension() {
         assert_eq!(asset_group("scripts/a.x").unwrap().name, "Scripts");
+        assert!(asset_group("scripts/GrassWind.kx").is_none());
+        assert!(asset_group("circuits/kit.shader/grass/GrassField.x").is_none());
         assert_eq!(asset_group("art/Hero.PNG").unwrap().name, "Sprites");
         assert_eq!(asset_group("models/ship.glb").unwrap().name, "Models");
         assert_eq!(asset_group("sfx/jump.ogg").unwrap().name, "Sounds");

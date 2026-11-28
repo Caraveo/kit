@@ -113,12 +113,12 @@ fn errors_go_to_console_and_stop_the_script() {
 #[test]
 fn function_scripts_scene_access_and_destroy() {
     let root = temp_project(&[
-        ("lib/util.x", "FLOAT CREATE Double(FLOAT v)[ GIVE v * 2 ]"),
+        ("lib/util.kx", "FLOAT CREATE Double(FLOAT v)[ GIVE v * 2 ]"),
         (
             "boss.x",
             r#"
 TAKE Scene, Entity
-TAKE "lib/util.x"
+TAKE "lib/util.kx"
 INTEGER Count: 0
 VOID CREATE Update(FLOAT dt)[
     Count: Count + 1
@@ -232,13 +232,13 @@ fn free_camera_example_flies_and_looks() {
 #[test]
 fn grass_example_spawns_and_sways_clumps() {
     let root = temp_project(&[
-        ("scripts/GrassField.x", include_str!("../../../examples/grass/scripts/GrassField.x")),
-        ("scripts/GrassWind.x", include_str!("../../../examples/grass/scripts/GrassWind.x")),
+        ("scripts/GrassField.kx", include_str!("../../../examples/grass/scripts/GrassField.kx")),
+        ("scripts/GrassWind.kx", include_str!("../../../examples/grass/scripts/GrassWind.kx")),
         ("fabs/GrassClump.kfab", include_str!("../../../examples/grass/fabs/GrassClump.kfab")),
     ]);
     let mut app = app(root);
     let field = kit_scene::spawn_node(&mut app.world, "Grass Field", Transform::IDENTITY);
-    app.world.insert(field, Script::new("scripts/GrassField.x"));
+    app.world.insert(field, Script::new("scripts/GrassField.kx"));
     app.update(0.1);
     let children = app.world.get::<kit_scene::Children>(field).unwrap().0.clone();
     assert_eq!(children.len(), 64, "{:?}", console_text(&app));

@@ -1,7 +1,7 @@
 {
   "version": 1,
   "entities": [
-    { "id": 0, "name": "Grass clump", "script": { "path": "circuits/kit.shader/grass/GrassWind.x" } },
+    { "id": 0, "name": "Grass clump", "script": { "path": "circuits/kit.shader/grass/GrassWind.kx" } },
     {
       "id": 1,
       "name": "Grass card",

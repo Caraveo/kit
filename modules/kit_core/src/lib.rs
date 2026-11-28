@@ -111,7 +111,6 @@ impl Schedule {
     pub fn system_names(&self) -> Vec<(Stage, &'static str)> {
         self.stages.iter().flat_map(|(st, v)| v.iter().map(move |s| (*st, s.name))).collect()
     }
-
 }
 
 /// A pluggable piece of engine functionality.

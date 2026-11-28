@@ -7,3 +7,17 @@ main_scene = "main.kscene"
 width = 1280
 height = 720
 vsync = true
+fullscreen = false
+
+[physics]
+enabled = true
+gravity = [
+    0.0,
+    -9.81,
+    0.0,
+]
+rate = 60
+
+[rex]
+enabled = true
+friendly = false

@@ -13,7 +13,7 @@ editor.
 With the Circuit installed and enabled, select an object and choose
 **Add component → Circuits → Grass**. Adjust rows, columns and spacing in its
 inspector, including Grass length to change blade height. Longer grass sways
-more in the wind (with a capped sway angle). On a model, grass is scattered over all sides of its mesh; Rows
+more in the wind, with a capped sway angle and gusts that change direction. On a model, grass is scattered over all sides of its mesh; Rows
 and Columns control minimum density, and Spacing controls density (up to
 256 clumps). On terrain, grass covers the full top surface and follows its
 height and slope; Spacing controls density up to 16384 clumps, so large terrains
@@ -32,7 +32,7 @@ waterline. Width and Depth set the rectangular surface size; the object's
 transform also scales and rotates it. Wave height, Wave speed and Opacity are
 editable. On desktop Vulkan, the surface appears in Play with GPU-generated
 waves, translucent turquoise color and sun glints. Compatible adjacent water
-surfaces are instanced. Four crossing waves move in different directions.
+surfaces are instanced. Broad swells animate the surface, with soft sun glints.
 The Shore length, Shore strength and Shore color controls adjust animated
 shallow water and foam against visible opaque terrain and meshes. Shore length
 is a depth-based fade distance, not a physical wave simulation; transparent

@@ -4,7 +4,7 @@
     {
       "id": 0,
       "name": "Grass clump",
-      "script": { "path": "scripts/GrassWind.x" }
+      "script": { "path": "scripts/GrassWind.kx" }
     },
     {
       "id": 1,

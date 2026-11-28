@@ -404,13 +404,14 @@ pub fn validate_id(id: &str) -> Result<()> {
     // Official bundled Circuits use the stable `kit_*` IDs exposed by the
     // engine, while third-party Circuits retain the publisher.name format.
     let official = matches!(id, "kit_sky");
-    let ok = official || (id.len() <= 64
-        && id.split('.').count() == 2
-        && id.split('.').all(|part| {
-            !part.is_empty()
-                && part.chars().next().is_some_and(|c| c.is_ascii_lowercase())
-                && part.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
-        }));
+    let ok = official
+        || (id.len() <= 64
+            && id.split('.').count() == 2
+            && id.split('.').all(|part| {
+                !part.is_empty()
+                    && part.chars().next().is_some_and(|c| c.is_ascii_lowercase())
+                    && part.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+            }));
     if !ok {
         bail!("id \"{id}\" must be an official kit_* ID or look like publisher.name (lowercase letters, digits and -)");
     }

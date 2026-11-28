@@ -88,7 +88,7 @@ CREATE Player RIDE Actor[
 
 ## Using other files
 
-`TAKE "path.x"` brings in the classes and functions of another script:
+`TAKE "path.x"` brings in the classes and functions of another script: Bundled Kit scripts use the `.kx` extension and stay out of the Scripts list. Use their full project-relative path to load one explicitly, for example `TAKE "circuits/kit.shader/grass/GrassWind.kx"`.
 
 ```x
 TAKE "lib/helpers.x"

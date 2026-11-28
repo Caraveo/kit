@@ -30,7 +30,7 @@ pub mod op {
     pub const FREE_GEOMETRY: u32 = 2;
     /// id, width, height, mip count, then each mip's RGBA8 bytes (padded to 4).
     pub const TEXTURE: u32 = 3;
-    /// clear color (4 floats, linear), frame uniforms (48 floats).
+    /// clear color (4 floats, linear), frame uniforms (see FrameUniforms).
     pub const FRAME: u32 = 5;
     /// pass (0 opaque, 1 blended, 2 sprite, 3 terrain), geometry, first, count, texture, uniforms (32 floats).
     pub const DRAW: u32 = 6;
@@ -60,6 +60,8 @@ const PASS_TERRAIN: u32 = 3;
 pub fn web_shader() -> String {
     kit_render::SHADER_SRC
         .replace("var<immediate> pc: Push;", "@group(2) @binding(0) var<uniform> pc: Push;")
+        .replace("shadow_visibility(world, n, l, 1.0)", "1.0")
+        .replace("shadow_visibility(world, n, ray, f32(i) + 2.0)", "1.0")
         .replace("@group(2) @binding(0) var shore_depth", "@group(3) @binding(1) var shore_depth")
 }
 
@@ -683,7 +685,7 @@ mod tests {
                     }
                     size
                 }
-                op::FRAME => 4 * (4 + 48),
+                op::FRAME => 16 + std::mem::size_of::<draw::FrameUniforms>(),
                 op::POST => {
                     let mut j = i;
                     let n = word(j) as usize;
