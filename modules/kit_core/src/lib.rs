@@ -17,6 +17,7 @@ pub const BUILD_ID: &str = env!("KIT_BUILD_ID");
 pub const BUILD_MARKER: &str = concat!("kit-build-id:", env!("KIT_BUILD_ID"));
 
 use kit_ecs::World;
+use std::panic::{self, AssertUnwindSafe};
 
 /// Ordered stages systems run in each frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -48,6 +49,23 @@ struct System {
     play_only: bool,
 }
 
+/// Details of a system panic, surfaced through the in-engine debug console.
+#[derive(Clone, Debug)]
+pub struct SystemFailure {
+    pub stage: Stage,
+    pub system: &'static str,
+    pub message: String,
+    pub backtrace: String,
+}
+
+fn panic_message(payload: Box<dyn std::any::Any + Send>) -> String {
+    payload
+        .downcast_ref::<&str>()
+        .map(|s| (*s).to_owned())
+        .or_else(|| payload.downcast_ref::<String>().cloned())
+        .unwrap_or_else(|| "non-string panic payload".into())
+}
+
 /// Systems grouped by [`Stage`], run in insertion order within each stage.
 #[derive(Default)]
 pub struct Schedule {
@@ -66,20 +84,34 @@ impl Schedule {
     }
 
     pub fn run_stage(&mut self, stage: Stage, world: &mut World, playing: bool) {
+        let _ = self.run_stage_checked(stage, world, playing);
+    }
+
+    fn run_stage_checked(&mut self, stage: Stage, world: &mut World, playing: bool) -> Option<SystemFailure> {
         if let Some((_, systems)) = self.stages.iter_mut().find(|(s, _)| *s == stage) {
             for sys in systems.iter_mut() {
                 if sys.play_only && !playing {
                     continue;
                 }
-                (sys.run)(world);
+                let result = panic::catch_unwind(AssertUnwindSafe(|| (sys.run)(world)));
+                if let Err(payload) = result {
+                    return Some(SystemFailure {
+                        stage,
+                        system: sys.name,
+                        message: panic_message(payload),
+                        backtrace: std::backtrace::Backtrace::force_capture().to_string(),
+                    });
+                }
             }
         }
+        None
     }
 
     /// Names of all systems, in run order (for diagnostics / the editor).
     pub fn system_names(&self) -> Vec<(Stage, &'static str)> {
         self.stages.iter().flat_map(|(st, v)| v.iter().map(move |s| (*st, s.name))).collect()
     }
+
 }
 
 /// A pluggable piece of engine functionality.
@@ -196,11 +228,29 @@ impl App {
         }
         if !self.startup_done {
             self.startup_done = true;
-            self.schedule.run_stage(Stage::Startup, &mut self.world, playing);
+            if let Some(failure) = self.schedule.run_stage_checked(Stage::Startup, &mut self.world, playing) {
+                self.handle_system_failure(failure);
+                return;
+            }
         }
         for stage in Stage::FRAME {
-            self.schedule.run_stage(stage, &mut self.world, playing);
+            if let Some(failure) = self.schedule.run_stage_checked(stage, &mut self.world, playing) {
+                self.handle_system_failure(failure);
+                return;
+            }
         }
+    }
+
+    fn handle_system_failure(&mut self, failure: SystemFailure) {
+        self.mode = RunMode::Edit;
+        let mut console = self.world.resource_mut::<Console>();
+        console.error(
+            "debug",
+            format!(
+                "system `{}` panicked in {:?}: {}\n{}",
+                failure.system, failure.stage, failure.message, failure.backtrace
+            ),
+        );
     }
 }
 
@@ -339,6 +389,18 @@ mod tests {
         app.update(0.016);
         assert_eq!(*log.borrow(), ["first", "update", "post"]);
         assert_eq!(app.world.resource::<Time>().delta, 0.0);
+    }
+
+    #[test]
+    fn system_panics_are_reported_to_console_and_stop_play_mode() {
+        let mut app = App::new();
+        app.add_system(Stage::Update, "broken_system", |_| panic!("boom"));
+        app.update(0.016);
+        assert_eq!(app.mode, RunMode::Edit);
+        let console = app.world.resource::<Console>();
+        let lines = console.lines();
+        assert_eq!(lines.last().map(|line| line.source.as_str()), Some("debug"));
+        assert!(lines.last().is_some_and(|line| line.text.contains("broken_system") && line.text.contains("boom")));
     }
 
     #[test]
