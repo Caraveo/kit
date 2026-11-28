@@ -50,8 +50,8 @@ pub fn write_dir(root: &Path) -> Result<Vec<u8>> {
     write_dir_skipping(root, &[])
 }
 
-/// [`write_dir`], also skipping these folders (e.g. an export folder that
-/// sits inside the project).
+/// [`write_dir`], also skipping these files or folders (e.g. an export folder
+/// that sits inside the project).
 pub fn write_dir_skipping(root: &Path, skip: &[std::path::PathBuf]) -> Result<Vec<u8>> {
     let skip: Vec<_> = skip.iter().filter_map(|p| p.canonicalize().ok()).collect();
     let mut files = Vec::new();
@@ -81,7 +81,7 @@ fn collect(
             continue;
         }
         let p = entry.path();
-        if p.canonicalize().is_ok_and(|c| skip.iter().any(|s| s.starts_with(&c))) {
+        if p.canonicalize().is_ok_and(|c| skip.iter().any(|s| if s.is_file() { &c == s } else { s.starts_with(&c) })) {
             continue;
         }
         if p.is_dir() {

@@ -69,6 +69,26 @@ struct Texture {
     modified: Option<SystemTime>,
 }
 
+struct MaterialShader {
+    modified: Option<SystemTime>,
+    shader: Option<ShaderModule>,
+    pipelines: HashMap<vk::Format, Option<(vk::Pipeline, vk::Pipeline)>>,
+}
+
+impl MaterialShader {
+    fn destroy(&mut self, gfx: &Gfx) {
+        unsafe {
+            for (opaque, blended) in self.pipelines.drain().filter_map(|(_, pipelines)| pipelines) {
+                gfx.device.destroy_pipeline(opaque, None);
+                gfx.device.destroy_pipeline(blended, None);
+            }
+        }
+        if let Some(mut shader) = self.shader.take() {
+            shader.destroy(gfx);
+        }
+    }
+}
+
 struct Pipelines {
     terrain: vk::Pipeline,
     terrain_wire: Option<vk::Pipeline>,
@@ -104,6 +124,9 @@ pub struct Renderer {
     meshes: HashMap<MeshKind, GpuMesh>,
     imported_meshes: HashMap<PathBuf, Option<ImportedMesh>>,
     texture_root: Option<PathBuf>,
+    material_shaders: HashMap<String, MaterialShader>,
+    material_root: Option<Resources>,
+    last_material_check: Instant,
     /// Terrain meshes per entity, with the fingerprint they were built from.
     terrains: HashMap<Entity, (u64, GpuMesh)>,
     /// CPU-deformed meshes per entity (revision, mesh, colored layout).
@@ -251,6 +274,9 @@ impl Renderer {
                 prepared: 0,
                 imported_meshes: HashMap::new(),
                 texture_root: None,
+                material_shaders: HashMap::new(),
+                material_root: None,
+                last_material_check: Instant::now(),
                 white: Texture {
                     image: Image::texture_rgba8(gfx, 1, 1, &[255; 4], true, "white")?,
                     set: vk::DescriptorSet::null(),
@@ -451,7 +477,17 @@ impl Renderer {
     pub fn prepare(&mut self, gfx: &Gfx, world: &World) {
         self.prepare_terrains(gfx, world);
         self.prepare_deformed(gfx, world);
-        let Some(res) = world.try_resource::<Resources>().map(|r| r.clone()) else { return };
+        let Some(res) = world.try_resource::<Resources>().map(|r| r.clone()) else {
+            if !self.material_shaders.is_empty() {
+                gfx.wait_idle();
+                for (_, mut material) in self.material_shaders.drain() {
+                    material.destroy(gfx);
+                }
+            }
+            self.material_root = None;
+            return;
+        };
+        self.prepare_material_shaders(gfx, world, &res);
         self.prepare_imported_meshes(gfx, world, &res);
         if self.texture_root.as_deref() != Some(res.root()) {
             let old = std::mem::take(&mut self.textures);
@@ -513,6 +549,117 @@ impl Renderer {
                     self.failed_textures.insert(path, modified);
                 }
             }
+        }
+    }
+
+    fn prepare_material_shaders(&mut self, gfx: &Gfx, world: &World, resources: &Resources) {
+        let wanted: std::collections::HashSet<String> = world
+            .storage::<kit_gamesys::Model>()
+            .map(|models| {
+                models
+                    .iter()
+                    .filter_map(|(_, m)| (!m.fragment_shader.is_empty()).then(|| m.fragment_shader.clone()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let changed_root = !self.material_root.as_ref().is_some_and(|root| root.same_source(resources));
+        let stale: Vec<_> =
+            self.material_shaders.keys().filter(|path| changed_root || !wanted.contains(*path)).cloned().collect();
+        if !stale.is_empty() {
+            gfx.wait_idle();
+            for path in stale {
+                if let Some(mut old) = self.material_shaders.remove(&path) {
+                    old.destroy(gfx);
+                }
+            }
+        }
+        self.material_root = Some(resources.clone());
+        let check = self.last_material_check.elapsed() > Duration::from_millis(700);
+        if check {
+            self.last_material_check = Instant::now();
+        }
+        for path in wanted {
+            let modified = resources.modified(&path);
+            if self.material_shaders.get(&path).is_some_and(|old| !check || old.modified == modified) {
+                continue;
+            }
+            if let Some(mut old) = self.material_shaders.remove(&path) {
+                gfx.wait_idle();
+                old.destroy(gfx);
+            }
+            let result = (|| -> Result<ShaderModule> {
+                let bytes = resources.read_bytes(&path)?;
+                let words = kit_graphics::validate_material_fragment(&bytes)?;
+                let module = unsafe {
+                    gfx.device.create_shader_module(&vk::ShaderModuleCreateInfo::default().code(&words), None)?
+                };
+                Ok(ShaderModule { module })
+            })();
+            let shader = match result {
+                Ok(shader) => Some(shader),
+                Err(error) => {
+                    if let Some(mut console) = world.try_resource_mut::<kit_core::Console>() {
+                        console.error("render", format!("material shader {path}: {error:#}"));
+                    }
+                    log::error!("material shader {path}: {error:#}");
+                    None
+                }
+            };
+            self.material_shaders.insert(path, MaterialShader { modified, shader, pipelines: HashMap::new() });
+        }
+    }
+
+    fn prepare_material_pipelines(&mut self, gfx: &Gfx, format: vk::Format) {
+        let vertex = VertexLayout {
+            stride: std::mem::size_of::<Vertex>() as u32,
+            attributes: vec![
+                (0, vk::Format::R32G32B32_SFLOAT, 0),
+                (1, vk::Format::R32G32B32_SFLOAT, 12),
+                (2, vk::Format::R32G32_SFLOAT, 24),
+            ],
+        };
+        for (path, material) in &mut self.material_shaders {
+            let Some(fragment) = &material.shader else { continue };
+            if material.pipelines.contains_key(&format) {
+                continue;
+            }
+            let base = PipelineDesc {
+                shader: &self.shader,
+                vs_entry: c"vs_mesh",
+                fs_entry: c"fs_main",
+                layout: self.layout,
+                vertex: Some(vertex.clone()),
+                topology: vk::PrimitiveTopology::TRIANGLE_LIST,
+                cull: vk::CullModeFlags::NONE,
+                polygon: vk::PolygonMode::FILL,
+                depth_test: true,
+                depth_write: true,
+                blend: Blend::None,
+                color_format: format,
+                depth_format: Some(DEPTH_FORMAT),
+                samples: self.samples,
+            };
+            let result = kit_graphics::create_pipeline_with_fragment(gfx, &base, fragment).and_then(|opaque| {
+                match kit_graphics::create_pipeline_with_fragment(
+                    gfx,
+                    &PipelineDesc { depth_write: false, blend: Blend::Alpha, ..base },
+                    fragment,
+                ) {
+                    Ok(blended) => Ok((opaque, blended)),
+                    Err(error) => {
+                        unsafe { gfx.device.destroy_pipeline(opaque, None) };
+                        Err(error)
+                    }
+                }
+            });
+            let pipelines = match result {
+                Ok(pipelines) => Some(pipelines),
+                Err(error) => {
+                    log::error!("material shader {path}: {error:#}");
+                    None
+                }
+            };
+            material.pipelines.insert(format, pipelines);
         }
     }
 
@@ -716,6 +863,7 @@ impl Renderer {
     ) -> Result<usize> {
         let att_index = self.ensure_attachments(gfx, target.format, target.extent)?;
         self.pipelines_for(gfx, target.format)?;
+        self.prepare_material_pipelines(gfx, target.format);
         let device = &gfx.device;
 
         let uniforms = draw::frame_uniforms(world, view);
@@ -847,10 +995,22 @@ impl Renderer {
                 Pass::Colored if view.wireframe => p.terrain_wire.unwrap_or(p.terrain),
                 Pass::Colored => p.terrain,
             };
+            let material_pipeline = |item: &draw::DrawItem| {
+                if view.wireframe {
+                    return None;
+                }
+                let (opaque, blended) =
+                    self.material_shaders.get(&item.fragment_shader)?.pipelines.get(&target.format)?.as_ref()?;
+                match item.pass {
+                    Pass::Opaque => Some(*opaque),
+                    Pass::Blended => Some(*blended),
+                    _ => None,
+                }
+            };
             let mut current = None;
             let mut draw = |item: &draw::DrawItem| {
                 let Some(mesh) = mesh_for(&item.geometry) else { return };
-                let pipeline = pipeline_for(item.pass);
+                let pipeline = material_pipeline(item).unwrap_or_else(|| pipeline_for(item.pass));
                 if current != Some(pipeline) {
                     device.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, pipeline);
                     current = Some(pipeline);
@@ -898,7 +1058,7 @@ impl Renderer {
             let mut current = None;
             for item in &list.blended {
                 let Some(mesh) = mesh_for(&item.geometry) else { continue };
-                let pipeline = pipeline_for(item.pass);
+                let pipeline = material_pipeline(item).unwrap_or_else(|| pipeline_for(item.pass));
                 if current != Some(pipeline) {
                     device.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, pipeline);
                     current = Some(pipeline);
@@ -920,6 +1080,9 @@ impl Renderer {
             post.destroy(gfx);
         }
         self.destroy_ui(gfx);
+        for (_, mut material) in self.material_shaders.drain() {
+            material.destroy(gfx);
+        }
         unsafe {
             for (_, p) in self.pipelines.drain() {
                 for pl in [

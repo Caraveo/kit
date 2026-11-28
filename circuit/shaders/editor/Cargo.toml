@@ -1,0 +1,25 @@
+[package]
+name = "kit_shaders_editor"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license = "MIT"
+description = "Native graph editor for the Shaders Circuit."
+
+[dependencies]
+eframe = "0.36"
+egui.workspace = true
+kit_shaders_compiler = { path = "../compiler" }
+kit_rex.workspace = true
+naga.workspace = true
+pollster = "0.4"
+serde_json.workspace = true
+rfd = "0.15"
+tempfile = "3"
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[[bin]]
+name = "kit-shaders-editor"
+path = "src/main.rs"

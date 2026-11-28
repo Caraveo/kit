@@ -110,15 +110,26 @@ fn package_files(dir: &Path) -> Result<Vec<PathBuf>> {
 /// Pack a Circuit source folder. Returns the manifest and the package bytes.
 pub fn pack(dir: &Path) -> Result<(Manifest, Vec<u8>)> {
     let manifest = Manifest::load(dir)?;
-    for p in manifest.entry.runtime.iter().chain(&manifest.entry.server).chain(&manifest.entry.editor) {
+    let files = package_files(dir)?;
+    for p in manifest
+        .entry
+        .runtime
+        .iter()
+        .chain(&manifest.entry.server)
+        .chain(&manifest.entry.editor)
+        .chain(manifest.entry.native.values())
+    {
         if !dir.join(p).is_file() {
             bail!("entry {p} is listed in circuit.toml but missing");
+        }
+        if !files.iter().any(|file| file == Path::new(p)) {
+            bail!("entry {p} is excluded from the package");
         }
     }
     let gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::best());
     let mut tar = tar::Builder::new(gz);
     tar.mode(tar::HeaderMode::Deterministic);
-    for rel in package_files(dir)? {
+    for rel in files {
         let name = rel.to_string_lossy().replace('\\', "/");
         check_relative(&name)?;
         let data = std::fs::read(dir.join(&rel))?;
@@ -171,8 +182,8 @@ pub struct PublisherKey {
     pub public_key: String,
 }
 
-/// Check downloaded bytes against the release: size, SHA-256 and, when the
-/// publisher signs releases, the signature.
+/// Check downloaded bytes against the release: size, SHA-256 and signature.
+/// Native entries always require a publisher signature.
 pub fn verify(bytes: &[u8], release: &ReleaseManifest, keys: &[PublisherKey]) -> Result<()> {
     let p = &release.package;
     if bytes.len() as u64 != p.size {
@@ -181,6 +192,9 @@ pub fn verify(bytes: &[u8], release: &ReleaseManifest, keys: &[PublisherKey]) ->
     let actual = sha256_hex(bytes);
     if actual != p.sha256.to_ascii_lowercase() {
         bail!("checksum mismatch: expected {}, got {actual}. The download is damaged or was changed.", p.sha256);
+    }
+    if !release.manifest.entry.native.is_empty() && p.signature.is_none() {
+        bail!("native Circuit releases must be signed by their publisher");
     }
     match (&p.signature, keys.is_empty()) {
         (None, true) => Ok(()),
@@ -306,6 +320,34 @@ mod tests {
         let other = ed25519_dalek::SigningKey::from_bytes(&[9; 32]);
         let forged = release_manifest(&m, &bytes, None, Some(("acme-1", &other)));
         assert!(verify(&bytes, &forged, &keys).unwrap_err().to_string().contains("signature"));
+    }
+
+    #[test]
+    fn native_packages_require_library_and_verified_signature() {
+        let src = tempfile::tempdir().unwrap();
+        sample_source(src.path());
+        let manifest_path = src.path().join("circuit.toml");
+        let original = std::fs::read_to_string(&manifest_path).unwrap();
+        let text = original
+            .replace("release_notes = \"NOTES.md\"", "release_notes = \"NOTES.md\"\npermissions = [\"native\"]");
+        std::fs::write(&manifest_path, format!("{text}\n[entry.native]\nlinux-x86_64 = \"native/editor.so\"\n"))
+            .unwrap();
+        assert!(pack(src.path()).unwrap_err().to_string().contains("native/editor.so"));
+
+        std::fs::create_dir(src.path().join("native")).unwrap();
+        std::fs::write(src.path().join("native/editor.so"), b"library").unwrap();
+        let (manifest, bytes) = pack(src.path()).unwrap();
+        let unsigned = release_manifest(&manifest, &bytes, None, None);
+        assert!(verify(&bytes, &unsigned, &[]).unwrap_err().to_string().contains("must be signed"));
+
+        let key = ed25519_dalek::SigningKey::from_bytes(&[7; 32]);
+        let signed = release_manifest(&manifest, &bytes, None, Some(("acme-1", &key)));
+        assert!(verify(&bytes, &signed, &[]).is_err());
+        let keys = vec![PublisherKey {
+            key_id: "acme-1".into(),
+            public_key: base64::engine::general_purpose::STANDARD.encode(key.verifying_key().to_bytes()),
+        }];
+        verify(&bytes, &signed, &keys).unwrap();
     }
 
     #[test]

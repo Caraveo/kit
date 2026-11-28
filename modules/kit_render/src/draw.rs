@@ -188,6 +188,8 @@ pub struct DrawItem {
     pub pass: Pass,
     /// Texture path; empty = plain white.
     pub texture: String,
+    /// Compiled fragment shader asset; empty uses the built-in material.
+    pub fragment_shader: String,
     pub uniforms: DrawUniforms,
 }
 
@@ -251,6 +253,7 @@ pub fn draw_list<'a>(world: &World, view: &View, imported: impl Fn(&str) -> Opti
                     count,
                     pass: Pass::Opaque,
                     texture,
+                    fragment_shader: model.fragment_shader.clone(),
                     uniforms: uniforms(
                         transform,
                         color,
@@ -273,6 +276,7 @@ pub fn draw_list<'a>(world: &World, view: &View, imported: impl Fn(&str) -> Opti
                         count: None,
                         pass: Pass::Colored,
                         texture: String::new(),
+                        fragment_shader: String::new(),
                         uniforms: uniforms(transform, Vec4::ONE, [0.0, 0.0, selected, 0.0], [0.0; 4], [0.0; 4]),
                     });
                 } else {
@@ -319,6 +323,7 @@ pub fn draw_list<'a>(world: &World, view: &View, imported: impl Fn(&str) -> Opti
                 count: None,
                 pass: Pass::Sprite,
                 texture: sprite.texture.clone(),
+                fragment_shader: String::new(),
                 uniforms: uniforms(
                     g.0 * Mat4::from_scale(sprite.size.extend(1.0)),
                     srgb_to_linear(sprite.color),
@@ -342,6 +347,7 @@ pub fn draw_list<'a>(world: &World, view: &View, imported: impl Fn(&str) -> Opti
             count: None,
             pass: Pass::Blended,
             texture: String::new(),
+            fragment_shader: String::new(),
             uniforms: uniforms(o.transform, srgb_to_linear(o.color), [-1.0, 0.0, 0.0, 1.0], [0.0; 4], [0.0; 4]),
         });
     }
@@ -390,6 +396,7 @@ fn fog_items(world: &World, view: &View, blended: &mut Vec<(f32, DrawItem)>) {
                     count: None,
                     pass: Pass::Sprite,
                     texture: emitter.texture.clone(),
+                    fragment_shader: String::new(),
                     uniforms: uniforms(
                         model,
                         color.truncate().extend(alpha),
@@ -436,6 +443,7 @@ fn particle_items(world: &World, view: &View, blended: &mut Vec<(f32, DrawItem)>
                     count: None,
                     pass: Pass::Sprite,
                     texture: emitter.texture.clone(),
+                    fragment_shader: String::new(),
                     uniforms: uniforms(
                         model,
                         color.truncate().extend(alpha),

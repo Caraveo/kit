@@ -1747,6 +1747,17 @@ fn footer(ui: &mut Ui, ed: &mut Editor, st: &mut UiState) {
         ui.label(RichText::new(format!("{} entities", ed.world().entity_count())).size(11.0).color(MUTED()));
         ui.label(RichText::new(format!("{:.0} fps", st.fps)).size(11.0).color(MUTED()));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if crate::circuit_ui::is_enabled("kit.shader") {
+                let button = ui.button("Shaders").on_hover_text("Open the Shaders Circuit editor");
+                mark(ui, "open_shaders", button.rect);
+                if button.clicked() {
+                    if let Some(project) = ed.project.as_ref() {
+                        if let Err(error) = crate::native_circuit::launch(project.root(), "kit.shader") {
+                            ed.notify(format!("Could not open Shaders: {error:#}"));
+                        }
+                    }
+                }
+            }
             let tip = if ed.playing && st.viewport_focused {
                 format!(
                     "{} release input · {} stop",
@@ -3399,6 +3410,11 @@ fn components(
                 }
                 color_row(ui, "Color", &mut m.color);
                 texture_row(ui, images, "model_tex", &mut m.texture);
+                ui.horizontal(|ui| {
+                    ui.label("Shader");
+                    ui.add(egui::TextEdit::singleline(&mut m.fragment_shader).hint_text("Project path to .spv"))
+                        .on_hover_text("Optional resource-free fragment shader for desktop Vulkan. Replaces built-in material shading.");
+                });
                 ui.horizontal(|ui| {
                     ui.add_space(66.0);
                     ui.checkbox(&mut m.unlit, "Unlit");

@@ -21,6 +21,7 @@ mod markdown;
 mod model_import;
 mod move_gizmo;
 mod new_project;
+mod native_circuit;
 mod preview;
 mod publish;
 mod rex_panel;
@@ -1170,6 +1171,11 @@ impl ApplicationHandler for EditorApp {
 }
 
 fn main() {
+    let args: Vec<_> = std::env::args_os().collect();
+    if args.get(1).is_some_and(|arg| arg == "--native-circuit-host") {
+        let code = native_circuit::host(&args[2..]);
+        std::process::exit(code);
+    }
     env_logger::Builder::from_env(
         env_logger::Env::default().default_filter_or("info,naga=warn,egui_ash_renderer=warn"),
     )

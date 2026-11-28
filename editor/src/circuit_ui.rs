@@ -23,7 +23,7 @@ use crate::theme::*;
 /// Enabled Circuits of the open project (refreshed when it or its lockfile changes).
 struct Active {
     root: Option<PathBuf>,
-    lock_mtime: Option<SystemTime>,
+    lock_mtime: Option<(SystemTime, u64)>,
     circuits: Vec<Manifest>,
 }
 
@@ -32,8 +32,9 @@ thread_local! {
     static ACTIVE: RefCell<Active> = const { RefCell::new(Active { root: None, lock_mtime: None, circuits: Vec::new() }) };
 }
 
-fn lock_mtime(root: &std::path::Path) -> Option<SystemTime> {
-    std::fs::metadata(kit_circuit::lock::Lock::path(root)).and_then(|m| m.modified()).ok()
+fn lock_mtime(root: &std::path::Path) -> Option<(SystemTime, u64)> {
+    let metadata = std::fs::metadata(kit_circuit::lock::Lock::path(root)).ok()?;
+    Some((metadata.modified().ok()?, metadata.len()))
 }
 
 /// Keep the list of enabled Circuits current (cheap: one file stat per frame).
@@ -70,6 +71,10 @@ pub fn add_component_section(ui: &mut Ui, ed: &mut Editor, e: Entity) {
         for c in &m.components {
             let has = extra.0.contains_key(&c.id);
             let resp = ui.add_enabled(!has, egui::Button::new(format!("⚡ {}", c.name)));
+            #[cfg(test)]
+            if m.circuit.id == "kit.shader" && c.id == "grass" {
+                crate::ui::mark_rect(ui, "add_grass_component", resp.rect);
+            }
             let resp = if c.description.is_empty() {
                 resp
             } else {

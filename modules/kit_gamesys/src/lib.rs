@@ -179,6 +179,9 @@ pub struct Model {
     pub color: Vec4,
     /// Project-relative image path; empty for none.
     pub texture: String,
+    /// Project-relative compiled, resource-free fragment shader (.spv).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub fragment_shader: String,
     pub unlit: bool,
     pub visible: bool,
     /// Seconds into the animation (already scaled by speed), once a script
@@ -198,6 +201,7 @@ impl Default for Model {
             animation_enabled: true,
             color: Vec4::new(0.76, 0.66, 1.0, 1.0),
             texture: String::new(),
+            fragment_shader: String::new(),
             unlit: false,
             visible: true,
             clock: None,

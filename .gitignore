@@ -10,5 +10,8 @@ node_modules/
 /.copilotkit/
 # Game exports made inside projects
 /examples/*/export/
+# Locally built Shaders Circuit binaries and signed package receipts.
+/examples/hello/circuits/kit.shader/native/
+/examples/hello/circuits/kit.shader/.kit-native/
 # Cloudflare Wrangler local state
 .wrangler/

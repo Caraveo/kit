@@ -88,6 +88,11 @@ Signing: set `KIT_CIRCUIT_SIGNING_KEY` (base64 32-byte Ed25519 secret) and
 Register the public key with the registry. Once a publisher has keys, Kit
 refuses that publisher's unsigned releases.
 
+Native Circuit releases must always be signed. To verify a signed package
+locally, set `KIT_CIRCUIT_PUBLIC_KEY` to the trusted base64 public key and
+`KIT_CIRCUIT_KEY_ID` to its ID before running `kit-circuit verify`. Release
+CI can instead use its existing signing key and ID to verify the package.
+
 ## Installing (what Kit does)
 
 1. Download the package (the Circuit API checks the developer's sign-in, then
@@ -125,11 +130,13 @@ native libraries at runtime. So:
   (e.g. the Realtime client) ships with Kit's players and does nothing unless
   the project has the Circuit installed and enabled. That keeps one prebuilt
   player per platform while still letting projects opt out.
-- **Native Circuits** (reserved): `entry.native` maps `<os>-<arch>` to a shared
-  library with a C ABI. This Kit verifies but **never loads** them. Loading
-  native code would give a Circuit full access to the player's machine, so it
-  will require signatures, the `native` permission, an explicit prompt, and
-  desktop only.
+- **Native editor Circuits**: `entry.native` maps `<os>-<arch>` to a shared
+  library exposing `kit_circuit_editor_main_v1`. The editor checks the signed
+  package and runs it in a separate helper process only after explicit user
+  consent. Native code has full access to the user's computer. The receipt's
+  key is project data, not proof of publisher identity; verify the fingerprint
+  independently before accepting the prompt. Native loading is desktop-only.
+  Published games do not load these editor libraries.
 
 ## Security notes
 

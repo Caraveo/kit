@@ -10,7 +10,7 @@ ash.workspace = true
 ash-window.workspace = true
 raw-window-handle.workspace = true
 gpu-allocator.workspace = true
-naga.workspace = true
+naga = { workspace = true, features = ["spv-in"] }
 log.workspace = true
 anyhow.workspace = true
 bytemuck.workspace = true

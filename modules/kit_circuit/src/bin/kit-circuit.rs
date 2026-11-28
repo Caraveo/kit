@@ -6,9 +6,12 @@
 //!   kit-circuit verify <package> <circuit.json>   → checksum (and signature) check
 //!   kit-circuit install <source-dir> <project>     → pack and install a local build into a project
 //!                                                    (for testing before publishing; same checks)
+//!   kit-circuit check-native <project> <id>       → verify and stage native code without executing it
 //!
 //! Set `KIT_CIRCUIT_SIGNING_KEY` (base64 Ed25519 secret, from a CI secret, never
-//! a file in the repo) and `KIT_CIRCUIT_KEY_ID` to sign while packing.
+//! a file in the repo) and `KIT_CIRCUIT_KEY_ID` to sign while packing. Verify
+//! signed releases with the same variables, or with `KIT_CIRCUIT_PUBLIC_KEY`
+//! (base64 Ed25519 public key) and `KIT_CIRCUIT_KEY_ID`.
 
 use std::path::PathBuf;
 
@@ -23,6 +26,19 @@ fn main() {
     }
 }
 
+fn signing_key() -> Result<Option<(String, ed25519_dalek::SigningKey)>> {
+    let secret = match std::env::var("KIT_CIRCUIT_SIGNING_KEY") {
+        Ok(secret) if !secret.trim().is_empty() => secret,
+        _ => return Ok(None),
+    };
+    let raw: [u8; 32] = base64::engine::general_purpose::STANDARD
+        .decode(secret.trim())?
+        .try_into()
+        .map_err(|_| anyhow::anyhow!("KIT_CIRCUIT_SIGNING_KEY must be 32 bytes"))?;
+    let key_id = std::env::var("KIT_CIRCUIT_KEY_ID").context("set KIT_CIRCUIT_KEY_ID with the signing key")?;
+    Ok(Some((key_id, ed25519_dalek::SigningKey::from_bytes(&raw))))
+}
+
 fn run() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
@@ -33,18 +49,10 @@ fn run() -> Result<()> {
                 None => src.join("dist"),
             };
             let (manifest, bytes) = package::pack(&src)?;
-            let signer = match std::env::var("KIT_CIRCUIT_SIGNING_KEY") {
-                Ok(secret) if !secret.trim().is_empty() => {
-                    let raw: [u8; 32] = base64::engine::general_purpose::STANDARD
-                        .decode(secret.trim())?
-                        .try_into()
-                        .map_err(|_| anyhow::anyhow!("KIT_CIRCUIT_SIGNING_KEY must be 32 bytes"))?;
-                    let key_id =
-                        std::env::var("KIT_CIRCUIT_KEY_ID").context("set KIT_CIRCUIT_KEY_ID with the signing key")?;
-                    Some((key_id, ed25519_dalek::SigningKey::from_bytes(&raw)))
-                }
-                _ => None,
-            };
+            let signer = signing_key()?;
+            if !manifest.entry.native.is_empty() && signer.is_none() {
+                bail!("native Circuit releases must be signed; set KIT_CIRCUIT_SIGNING_KEY and KIT_CIRCUIT_KEY_ID");
+            }
             let release = package::release_manifest(
                 &manifest,
                 &bytes,
@@ -73,7 +81,21 @@ fn run() -> Result<()> {
             let release: package::ReleaseManifest = serde_json::from_str(&std::fs::read_to_string(
                 args.get(2).context("verify <package> <circuit.json>")?,
             )?)?;
-            package::verify(&bytes, &release, &[])?;
+            let keys = if let Ok(public_key) = std::env::var("KIT_CIRCUIT_PUBLIC_KEY") {
+                vec![package::PublisherKey {
+                    key_id: std::env::var("KIT_CIRCUIT_KEY_ID")
+                        .context("set KIT_CIRCUIT_KEY_ID with the public key")?,
+                    public_key,
+                }]
+            } else if let Some((key_id, key)) = signing_key()? {
+                vec![package::PublisherKey {
+                    key_id,
+                    public_key: base64::engine::general_purpose::STANDARD.encode(key.verifying_key().to_bytes()),
+                }]
+            } else {
+                Vec::new()
+            };
+            package::verify(&bytes, &release, &keys)?;
             println!("ok: sha256 {}", release.package.sha256);
         }
         Some("install") => {
@@ -83,12 +105,27 @@ fn run() -> Result<()> {
                 bail!("{} is not a Kit project (no kit.project)", project.display());
             }
             let (manifest, bytes) = package::pack(&src)?;
-            let release = package::release_manifest(&manifest, &bytes, package::read_notes(&src, &manifest), None);
+            let signer = signing_key()?;
+            let keys = signer
+                .as_ref()
+                .map(|(key_id, key)| {
+                    vec![package::PublisherKey {
+                        key_id: key_id.clone(),
+                        public_key: base64::engine::general_purpose::STANDARD.encode(key.verifying_key().to_bytes()),
+                    }]
+                })
+                .unwrap_or_default();
+            let release = package::release_manifest(
+                &manifest,
+                &bytes,
+                package::read_notes(&src, &manifest),
+                signer.as_ref().map(|(id, key)| (id.as_str(), key)),
+            );
             kit_circuit::install::install(
                 &project,
                 &release,
                 &bytes,
-                &[],
+                &keys,
                 &format!("local build of {}", src.display()),
             )?;
             println!(
@@ -99,8 +136,17 @@ fn run() -> Result<()> {
                 release.package.sha256
             );
         }
+        Some("check-native") => {
+            let project = PathBuf::from(args.get(1).context("check-native <project> <id>")?);
+            let id = args.get(2).context("check-native <project> <id>")?;
+            let native = kit_circuit::native::prepare(&project, id)?;
+            println!(
+                "{} {}: signed package verified; publisher identity is not authenticated\nKey SHA-256: {}",
+                native.id, native.version, native.publisher_key_sha256
+            );
+        }
         _ => bail!(
-            "usage: kit-circuit pack <dir> [--out <dir>] | check <dir> | verify <package> <circuit.json> | install <dir> <project>"
+            "usage: kit-circuit pack <dir> [--out <dir>] | check <dir> | verify <package> <circuit.json> | install <dir> <project> | check-native <project> <id>"
         ),
     }
     Ok(())

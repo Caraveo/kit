@@ -103,6 +103,34 @@ impl Drop for Harness {
 }
 
 #[test]
+fn shader_button_requires_an_enabled_installed_circuit() {
+    let mut h = Harness::new("shader_circuit");
+    assert!(ui::marked(&h.ctx, "open_shaders").is_none());
+    let dir = h.dir.join("circuits/kit.shader");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("circuit.toml"),
+        "schema = 1\n[circuit]\nid = \"kit.shader\"\nname = \"Shaders\"\npublisher = \"kit\"\ndescription = \"Shaders\"\nversion = \"0.1.0\"\nlicense = \"MIT\"\nkit = \">=0.0.1\"\nplatforms = [\"linux\", \"macos\", \"windows\"]\n",
+    )
+    .unwrap();
+    let mut lock = kit_circuit::lock::Lock::load(&h.dir).unwrap();
+    lock.upsert(kit_circuit::lock::Locked {
+        id: "kit.shader".into(),
+        version: "0.1.0".into(),
+        sha256: "test".into(),
+        source: "test".into(),
+        enabled: true,
+    });
+    lock.save(&h.dir).unwrap();
+    h.frame(vec![]);
+    assert!(ui::marked(&h.ctx, "open_shaders").is_some());
+    h.ctx.data_mut(|data| data.remove::<Rect>(egui::Id::new(("kit_mark", "open_shaders"))));
+    kit_circuit::install::set_enabled(&h.dir, "kit.shader", false).unwrap();
+    h.frame(vec![]);
+    assert!(ui::marked(&h.ctx, "open_shaders").is_none());
+}
+
+#[test]
 fn clicking_a_hierarchy_row_selects_it() {
     let mut h = Harness::new("select");
     assert_eq!(h.ed.selected, None);
@@ -1793,6 +1821,42 @@ fn installed_circuits_add_components_and_settings() {
     kit_circuit::install::uninstall(&h.dir, "kit.multiplayer").unwrap();
     h.frame(vec![]);
     assert!(h.ed.world().get::<kit::gamesys::ExtraData>(cube).unwrap().0.contains_key("realtime"));
+}
+
+#[test]
+fn installed_shaders_offers_grass_component() {
+    let mut h = Harness::new("shader_grass_component");
+    let cube = kit::scene::find_by_name(h.ed.world(), "Cube").unwrap();
+    h.ed.selected = Some(cube);
+    h.frame(vec![]);
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../circuit/shaders/circuit.toml");
+    let target = h.dir.join("circuits/kit.shader");
+    std::fs::create_dir_all(&target).unwrap();
+    std::fs::copy(src, target.join("circuit.toml")).unwrap();
+    let mut lock = kit_circuit::lock::Lock::load(&h.dir).unwrap();
+    lock.upsert(kit_circuit::lock::Locked {
+        id: "kit.shader".into(),
+        version: "0.1.0".into(),
+        sha256: "test".into(),
+        source: "test".into(),
+        enabled: true,
+    });
+    lock.save(&h.dir).unwrap();
+    h.frame(vec![]);
+    h.click(ui::marked(&h.ctx, "add_component_menu").unwrap().center());
+    h.frame(vec![]);
+    h.click(ui::marked(&h.ctx, "add_grass_component").expect("Grass menu item").center());
+    let extra = h.ed.world().get_cloned::<kit::gamesys::ExtraData>(cube).unwrap();
+    assert_eq!(extra.0["grass"]["rows"], 8);
+    assert_eq!(extra.0["grass"]["columns"], 8);
+    assert_eq!(extra.0["grass"]["length"], 1.0);
+    assert_eq!(h.ed.world().get::<kit::gamesys::Script>(cube).unwrap().path, "scripts/spinner.x");
+    let scene = kit::gamesys::save_scene(h.ed.world());
+    assert_eq!(scene.entities.iter().find(|e| e.name == "Cube").unwrap().extra["grass"]["rows"], 8);
+    kit_circuit::install::set_enabled(&h.dir, "kit.shader", false).unwrap();
+    h.frame(vec![]);
+    assert!(!crate::circuit_ui::is_enabled("kit.shader"));
+    assert!(h.ed.world().get::<kit::gamesys::ExtraData>(cube).unwrap().0.contains_key("grass"));
 }
 
 /// Game View | Scene View | Preview: Play looks through the game camera, Stop

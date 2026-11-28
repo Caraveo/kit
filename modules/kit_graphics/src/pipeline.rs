@@ -15,12 +15,12 @@ impl ShaderModule {
     }
 }
 
-/// Compile WGSL source to a Vulkan shader module.
+/// Validate and compile WGSL source to SPIR-V without requiring a GPU.
 ///
 /// Push constants are declared as `var<immediate> pc: MyStruct;`.
 /// Projection matrices are expected to be Vulkan-style (Y down), so no
 /// coordinate flip is applied.
-pub fn compile_wgsl(gfx: &Gfx, source: &str, label: &str) -> Result<ShaderModule> {
+pub fn compile_wgsl_spirv(source: &str, label: &str) -> Result<Vec<u32>> {
     let module =
         naga::front::wgsl::parse_str(source).map_err(|e| anyhow!("shader {label}: {}", e.emit_to_string(source)))?;
     let info = naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::IMMEDIATES)
@@ -29,8 +29,63 @@ pub fn compile_wgsl(gfx: &Gfx, source: &str, label: &str) -> Result<ShaderModule
     let mut options = naga::back::spv::Options::default();
     options.lang_version = (1, 3);
     options.flags.remove(naga::back::spv::WriterFlags::ADJUST_COORDINATE_SPACE);
-    let words = naga::back::spv::write_vec(&module, &info, &options, None)
-        .map_err(|e| anyhow!("shader {label}: SPIR-V generation failed: {e}"))?;
+    naga::back::spv::write_vec(&module, &info, &options, None)
+        .map_err(|e| anyhow!("shader {label}: SPIR-V generation failed: {e}"))
+}
+
+/// Validate a resource-free fragment shader asset and re-emit its SPIR-V.
+/// The restricted interface allows it to share the built-in mesh vertex stage.
+pub fn validate_material_fragment(bytes: &[u8]) -> Result<Vec<u32>> {
+    anyhow::ensure!(bytes.len() <= 4 * 1024 * 1024, "material shader exceeds the size limit");
+    let module = naga::front::spv::parse_u8_slice(bytes, &naga::front::spv::Options::default())
+        .map_err(|error| anyhow!("invalid SPIR-V: {error}"))?;
+    let entry = module
+        .entry_points
+        .iter()
+        .find(|e| e.name == "fs_main" && e.stage == naga::ShaderStage::Fragment)
+        .ok_or_else(|| anyhow!("material shader needs a fragment entry point named fs_main"))?;
+    for arg in &entry.function.arguments {
+        anyhow::ensure!(
+            matches!(arg.binding, Some(naga::Binding::Location { location: 2, .. }))
+                && matches!(
+                    module.types[arg.ty].inner,
+                    naga::TypeInner::Vector {
+                        size: naga::VectorSize::Bi,
+                        scalar: naga::Scalar { kind: naga::ScalarKind::Float, width: 4 }
+                    }
+                ),
+            "material shader inputs must be mesh UV at location 2 (vec2<f32>)"
+        );
+    }
+    anyhow::ensure!(
+        module.global_variables.iter().all(|(_, v)| v.binding.is_none()),
+        "material resources are not supported"
+    );
+    let result = entry.function.result.as_ref().ok_or_else(|| anyhow!("material shader needs a color output"))?;
+    anyhow::ensure!(
+        matches!(result.binding, Some(naga::Binding::Location { location: 0, .. }))
+            && matches!(
+                module.types[result.ty].inner,
+                naga::TypeInner::Vector {
+                    size: naga::VectorSize::Quad,
+                    scalar: naga::Scalar { kind: naga::ScalarKind::Float, width: 4 }
+                }
+            ),
+        "material shader needs a vec4<f32> color at location 0"
+    );
+    let info = naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty())
+        .validate(&module)
+        .map_err(|error| anyhow!("invalid material shader: {error}"))?;
+    let mut options = naga::back::spv::Options::default();
+    options.lang_version = (1, 3);
+    options.flags.remove(naga::back::spv::WriterFlags::ADJUST_COORDINATE_SPACE);
+    naga::back::spv::write_vec(&module, &info, &options, None)
+        .map_err(|error| anyhow!("material SPIR-V generation failed: {error}"))
+}
+
+/// Compile WGSL source to a Vulkan shader module.
+pub fn compile_wgsl(gfx: &Gfx, source: &str, label: &str) -> Result<ShaderModule> {
+    let words = compile_wgsl_spirv(source, label)?;
     let vk_module =
         unsafe { gfx.device.create_shader_module(&vk::ShaderModuleCreateInfo::default().code(&words), None)? };
     Ok(ShaderModule { module: vk_module })
@@ -74,6 +129,11 @@ pub struct PipelineDesc<'a> {
 }
 
 pub fn create_pipeline(gfx: &Gfx, d: &PipelineDesc) -> Result<vk::Pipeline> {
+    create_pipeline_with_fragment(gfx, d, d.shader)
+}
+
+/// Build a pipeline with separate vertex and fragment modules.
+pub fn create_pipeline_with_fragment(gfx: &Gfx, d: &PipelineDesc, fragment: &ShaderModule) -> Result<vk::Pipeline> {
     let stages = [
         vk::PipelineShaderStageCreateInfo::default()
             .stage(vk::ShaderStageFlags::VERTEX)
@@ -81,7 +141,7 @@ pub fn create_pipeline(gfx: &Gfx, d: &PipelineDesc) -> Result<vk::Pipeline> {
             .name(d.vs_entry),
         vk::PipelineShaderStageCreateInfo::default()
             .stage(vk::ShaderStageFlags::FRAGMENT)
-            .module(d.shader.module)
+            .module(fragment.module)
             .name(d.fs_entry),
     ];
     let (bindings, attributes): (Vec<_>, Vec<_>) = match &d.vertex {
@@ -170,6 +230,60 @@ pub fn create_pipeline(gfx: &Gfx, d: &PipelineDesc) -> Result<vk::Pipeline> {
 
 #[cfg(test)]
 mod builtin_shader_tests {
+    use super::compile_wgsl_spirv;
+
+    #[test]
+    fn validates_compiled_material_fragment_interface() {
+        let valid = compile_wgsl_spirv(
+            "@fragment fn fs_main() -> @location(0) vec4<f32> { return vec4<f32>(0.5); }",
+            "material",
+        )
+        .unwrap();
+        let bytes: Vec<u8> = valid.iter().flat_map(|w| w.to_le_bytes()).collect();
+        assert!(
+            super::validate_material_fragment(&bytes).is_ok(),
+            "{:?}",
+            super::validate_material_fragment(&bytes).err()
+        );
+        assert!(super::validate_material_fragment(b"not spirv").is_err());
+        let compute = compile_wgsl_spirv("@compute @workgroup_size(1) fn main() {}", "compute").unwrap();
+        let bytes: Vec<u8> = compute.iter().flat_map(|w| w.to_le_bytes()).collect();
+        assert!(super::validate_material_fragment(&bytes).is_err());
+        let input = compile_wgsl_spirv(
+            "@fragment fn fs_main(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> { return vec4<f32>(uv, 0.0, 1.0); }",
+            "input",
+        ).unwrap();
+        let bytes: Vec<u8> = input.iter().flat_map(|w| w.to_le_bytes()).collect();
+        assert!(super::validate_material_fragment(&bytes).is_err());
+        let input = compile_wgsl_spirv(
+            "@fragment fn fs_main(@location(2) uv: vec2<f32>) -> @location(0) vec4<f32> { return vec4<f32>(uv, 0.0, 1.0); }",
+            "mesh uv",
+        ).unwrap();
+        let bytes: Vec<u8> = input.iter().flat_map(|w| w.to_le_bytes()).collect();
+        assert!(
+            super::validate_material_fragment(&bytes).is_ok(),
+            "{:?}",
+            super::validate_material_fragment(&bytes).err()
+        );
+    }
+
+    #[test]
+    fn offline_compilation_produces_deterministic_spirv() {
+        let source = "@compute @workgroup_size(1) fn main() {}";
+        let words = compile_wgsl_spirv(source, "compute").unwrap();
+        assert_eq!(words[0], 0x0723_0203);
+        assert_eq!(words, compile_wgsl_spirv(source, "compute").unwrap());
+    }
+
+    #[test]
+    fn offline_compilation_reports_parse_and_validation_errors() {
+        let parse = compile_wgsl_spirv("this is not wgsl", "parse-test").unwrap_err().to_string();
+        assert!(parse.contains("parse-test"));
+        let invalid = "@compute @workgroup_size(0) fn main() {}";
+        let validation = compile_wgsl_spirv(invalid, "validation-test").unwrap_err().to_string();
+        assert!(validation.contains("validation-test"));
+    }
+
     /// Kit's built-in shader (shared by every renderer) must always compile:
     /// for Vulkan, and as the web player rewrites it for WebGPU.
     #[test]

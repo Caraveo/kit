@@ -141,6 +141,16 @@ impl Resources {
         &self.root
     }
 
+    /// Whether two handles refer to the same project or in-memory game pack.
+    pub fn same_source(&self, other: &Self) -> bool {
+        self.root == other.root
+            && match (&self.memory, &other.memory) {
+                (Some(a), Some(b)) => std::sync::Arc::ptr_eq(a, b),
+                (None, None) => true,
+                _ => false,
+            }
+    }
+
     /// Turn a project-relative path into a filesystem path. Rejects paths that
     /// escape the project folder.
     pub fn resolve(&self, rel: &str) -> Result<PathBuf> {

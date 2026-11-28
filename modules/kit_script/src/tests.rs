@@ -230,6 +230,33 @@ fn free_camera_example_flies_and_looks() {
 }
 
 #[test]
+fn grass_example_spawns_and_sways_clumps() {
+    let root = temp_project(&[
+        ("scripts/GrassField.x", include_str!("../../../examples/grass/scripts/GrassField.x")),
+        ("scripts/GrassWind.x", include_str!("../../../examples/grass/scripts/GrassWind.x")),
+        ("fabs/GrassClump.kfab", include_str!("../../../examples/grass/fabs/GrassClump.kfab")),
+    ]);
+    let mut app = app(root);
+    let field = kit_scene::spawn_node(&mut app.world, "Grass Field", Transform::IDENTITY);
+    app.world.insert(field, Script::new("scripts/GrassField.x"));
+    app.update(0.1);
+    let children = app.world.get::<kit_scene::Children>(field).unwrap().0.clone();
+    assert_eq!(children.len(), 64, "{:?}", console_text(&app));
+    let clump = children[0];
+    let cards = app.world.get::<kit_scene::Children>(clump).unwrap().0.clone();
+    assert_eq!(cards.len(), 3);
+    for card in cards {
+        assert_eq!(app.world.get::<kit_gamesys::Model>(card).unwrap().fragment_shader, "shaders/grass.spv");
+    }
+    app.update(0.1);
+    let before = app.world.get::<Transform>(clump).unwrap().rotation;
+    app.update(0.25);
+    let after = app.world.get::<Transform>(clump).unwrap().rotation;
+    assert_ne!(before, after);
+    assert!(console_text(&app).is_empty(), "{:?}", console_text(&app));
+}
+
+#[test]
 fn ship_example_flies_turns_and_chases() {
     let src = include_str!("../../../examples/hello/scripts/Ship.x");
     let root = temp_project(&[("scripts/Ship.x", src)]);

@@ -13,6 +13,7 @@
 pub mod install;
 pub mod lock;
 pub mod manifest;
+pub mod native;
 pub mod package;
 pub mod registry;
 pub mod settings;

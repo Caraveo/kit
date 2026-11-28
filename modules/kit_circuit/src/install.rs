@@ -152,6 +152,12 @@ pub fn install_with(
         let _ = std::fs::remove_dir_all(&fresh);
         bail!("the package's circuit.toml doesn't match the published release");
     }
+    if !unpacked.entry.native.is_empty() {
+        if let Err(e) = crate::native::write_receipt(&fresh, release, keys, bytes) {
+            let _ = std::fs::remove_dir_all(&fresh);
+            return Err(e).context("saving native package verification data");
+        }
+    }
 
     // Swap the folders, then the lockfile; undo the swap if the lockfile fails.
     let target = circuit_dir(project, id);

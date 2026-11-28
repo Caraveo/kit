@@ -1,0 +1,61 @@
+schema = 1
+
+[circuit]
+id = "kit.shader"
+name = "Shaders"
+publisher = "kit"
+description = "Create and edit shaders and materials for Kit."
+version = "0.1.0"
+channel = "alpha"
+license = "MIT"
+kit = ">=0.0.6"
+platforms = ["linux"]
+architectures = ["x86_64"]
+permissions = ["editor.ui", "project.read", "project.write", "native"]
+documentation = "https://github.com/caraveo/kit/tree/main/circuit/shaders"
+repository = "https://github.com/caraveo/kit"
+release_notes = "NOTES.md"
+
+[entry.native]
+linux-x86_64 = "native/linux-x86_64/shaders.so"
+
+[[component]]
+id = "grass"
+name = "Grass"
+description = "Cover terrain or all sides of a model with animated grass, or grow a flat field on other objects. Appears in Play."
+
+[[component.fields]]
+key = "rows"
+type = "integer"
+label = "Rows"
+description = "Rows for a flat field; with Columns, controls minimum mesh density."
+default = 8
+min = 1
+max = 16
+
+[[component.fields]]
+key = "columns"
+type = "integer"
+label = "Columns"
+description = "Columns for a flat field; with Rows, controls minimum mesh density."
+default = 8
+min = 1
+max = 16
+
+[[component.fields]]
+key = "spacing"
+type = "number"
+label = "Spacing"
+description = "Field spacing or target spacing on a surface; capped at 256 clumps on models and 4096 on terrain."
+default = 0.8
+min = 0.1
+max = 10.0
+
+[[component.fields]]
+key = "length"
+type = "number"
+label = "Grass length"
+description = "Multiplier for blade length, measured outward from the surface."
+default = 1.0
+min = 0.1
+max = 5.0

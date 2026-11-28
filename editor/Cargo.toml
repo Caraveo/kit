@@ -32,6 +32,7 @@ webbrowser = "1"
 image.workspace = true
 ab_glyph = "0.2"
 tempfile = "3"
+libloading = "0.8"
 
 [target.'cfg(windows)'.build-dependencies]
 winresource = "0.1"
@@ -41,3 +42,5 @@ x11rb = "0.13"
 
 [dev-dependencies]
 kit_realtime = { path = "../circuit/multiplayer/sdk" }
+base64.workspace = true
+ed25519-dalek = { version = "2", default-features = false, features = ["std", "fast"] }

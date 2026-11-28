@@ -374,7 +374,13 @@ impl ExportJob {
             std::fs::remove_dir_all(&staging)?;
         }
         std::fs::create_dir_all(&staging)?;
-        let skip = [out.clone(), staging.clone()];
+        let mut skip = vec![out.clone(), staging.clone()];
+        for installed in kit_circuit::install::installed(&self.root)? {
+            if let Some(manifest) = installed.manifest {
+                let dir = kit_circuit::install::circuit_dir(&self.root, &installed.lock.id);
+                skip.extend(manifest.entry.native.values().map(|path| dir.join(path)));
+            }
+        }
         let result = match self.platform.id {
             "mac" => self.write_app(&player, &staging, &skip, key.as_ref()),
             "web" => self.write_web(&player, &staging, &skip, key.as_ref()),
@@ -661,7 +667,7 @@ fn copy_dir_inner(from: &Path, to: &Path, skip: &[PathBuf]) -> Result<()> {
             continue;
         }
         let p = entry.path();
-        if p.canonicalize().is_ok_and(|c| skip.iter().any(|s| s.starts_with(&c))) {
+        if p.canonicalize().is_ok_and(|c| skip.iter().any(|s| if s.is_file() { &c == s } else { s.starts_with(&c) })) {
             continue;
         }
         if p.is_dir() {
@@ -805,6 +811,74 @@ mod tests {
         let id = if matching { kit::BUILD_MARKER.to_owned() } else { "kit-build-id:0000".to_owned() };
         std::fs::write(&p, format!("\x7fELF...{id}...")).unwrap();
         p
+    }
+
+    #[test]
+    fn exports_exclude_native_circuit_editors_without_removing_other_assets() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("project");
+        let circuit = root.join("circuits/kit.shader");
+        std::fs::create_dir_all(circuit.join("native")).unwrap();
+        std::fs::write(root.join("kit.project"), "[project]\ntitle = \"Game\"\n").unwrap();
+        std::fs::write(
+            circuit.join("circuit.toml"),
+            "schema = 1\n[circuit]\nid = \"kit.shader\"\nname = \"Shaders\"\npublisher = \"kit\"\ndescription = \"Shaders\"\nversion = \"0.1.0\"\nlicense = \"MIT\"\nkit = \">=0.0.1\"\nplatforms = [\"linux\"]\npermissions = [\"native\"]\n[entry.native]\nlinux-x86_64 = \"native/editor.so\"\n",
+        )
+        .unwrap();
+        std::fs::write(circuit.join("native/editor.so"), b"editor").unwrap();
+        std::fs::write(circuit.join("native/other.asset"), b"asset").unwrap();
+        let mut lock = kit_circuit::lock::Lock::load(&root).unwrap();
+        lock.upsert(kit_circuit::lock::Locked {
+            id: "kit.shader".into(),
+            version: "0.1.0".into(),
+            sha256: "test".into(),
+            source: "test".into(),
+            enabled: true,
+        });
+        lock.save(&root).unwrap();
+        let player = fake_player(temp.path(), "windows", true);
+        let job = ExportJob {
+            platform: platform("windows").unwrap(),
+            availability: Availability::Ready { player },
+            bin_dir: temp.path().into(),
+            root: root.clone(),
+            title: "Game".into(),
+            dest: temp.path().join("destination"),
+            protection: Protection::Standard,
+            key_file: None,
+        };
+        std::fs::create_dir_all(&job.dest).unwrap();
+        let out = job.run().unwrap();
+        assert!(!out.join("game/circuits/kit.shader/native/editor.so").exists());
+        assert!(out.join("game/circuits/kit.shader/native/other.asset").is_file());
+        let wasm = temp.path().join("kit_web.wasm");
+        std::fs::write(&wasm, b"wasm").unwrap();
+        let key = kit_export_security::PublisherKey::generate().unwrap();
+        let key_path = temp.path().join("publisher.key");
+        key.save(&key_path).unwrap();
+        for protection in [Protection::Standard, Protection::Signed] {
+            let job = ExportJob {
+                platform: platform("web").unwrap(),
+                availability: Availability::Ready { player: wasm.clone() },
+                bin_dir: temp.path().into(),
+                root: root.clone(),
+                title: "Game".into(),
+                dest: temp.path().join("web"),
+                protection,
+                key_file: Some(key_path.clone()),
+            };
+            std::fs::create_dir_all(&job.dest).unwrap();
+            let out = job.run().unwrap();
+            let packed = if protection == Protection::Standard {
+                std::fs::read(out.join("game.pack")).unwrap()
+            } else {
+                let sealed = std::fs::read(out.join(kit_export_security::SEALED_PACK)).unwrap();
+                kit_export_security::open(&sealed, &key.public(), Protection::Signed, None).unwrap()
+            };
+            let files = kit_web::pack::read(&packed).unwrap();
+            assert!(!files.contains_key("circuits/kit.shader/native/editor.so"));
+            assert!(files.contains_key("circuits/kit.shader/native/other.asset"));
+        }
     }
 
     #[test]
