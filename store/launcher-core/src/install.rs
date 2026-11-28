@@ -6,6 +6,16 @@ use std::{
 
 use crate::{extract_tar_gz, verify_sha256};
 
+#[cfg(unix)]
+fn create_directory_link(target: &Path, link: &Path) -> std::io::Result<()> {
+    std::os::unix::fs::symlink(target, link)
+}
+
+#[cfg(windows)]
+fn create_directory_link(target: &Path, link: &Path) -> std::io::Result<()> {
+    std::os::windows::fs::symlink_dir(target, link)
+}
+
 #[derive(Clone, Debug)]
 pub struct InstallLayout {
     pub root: PathBuf,
@@ -93,7 +103,7 @@ pub fn install(layout: &InstallLayout, id: &str, version: &str, archive: &[u8], 
     // release usable. The symlink target is relative and never user input.
     let active_tmp = game.root.join(format!(".active-{}", std::process::id()));
     let _ = std::fs::remove_file(&active_tmp);
-    if let Err(error) = std::os::unix::fs::symlink(Path::new("versions").join(version), &active_tmp) {
+    if let Err(error) = create_directory_link(&Path::new("versions").join(version), &active_tmp) {
         let _ = std::fs::remove_dir_all(&target);
         if backup.exists() {
             let _ = std::fs::rename(&backup, &target);

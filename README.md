@@ -12,7 +12,7 @@ Kit runs on **Linux, Windows and macOS** and is written in Rust (Vulkan on deskt
 
 **[⬇ Download Kit](https://github.com/caraveo/kit/releases/latest)** · [Website](https://kitgameengine.win) · [Docs](documentation/src/content/docs) · [Changelog](CHANGELOG.md) · [Report a problem](https://github.com/caraveo/kit/issues)
 
-Kit v0.0.8 adds native Vulkan radiance rendering for water, the Sky Circuit, and a local MCP Automation API for AI-assisted project development. See the [release notes](CHANGELOG.md#v008-sky-radiance-and-ai-automation).
+Kit v0.0.9 includes the v0.0.8 native Vulkan radiance rendering, Sky Circuit, and local MCP Automation API, plus Windows build and launcher fixes. See the [release notes](CHANGELOG.md#v009-windows-build-and-launcher-fixes).
 
 ![The Kit editor: the object list and assets on the left, a 3D terrain scene in the viewport with the Rover selected, and the inspector on the right](docs/images/editor.webp)
 
@@ -86,11 +86,11 @@ Get the file for your computer from the **[latest release](https://github.com/ca
 
 | Your computer | Download | Then |
 |---|---|---|
-| Mac (Apple Silicon or Intel) | Look for `kit-0.0.8-macos-arm64.dmg` or `kit-0.0.8-macos-x86_64.dmg`. Older downloads: [`kit-0.0.4-macos-arm64.dmg`](https://github.com/caraveo/kit/releases/download/v0.0.4/kit-0.0.4-macos-arm64.dmg) or [`kit-0.0.4-macos-x86_64.dmg`](https://github.com/caraveo/kit/releases/download/v0.0.4/kit-0.0.4-macos-x86_64.dmg) | Open it and drag **Kit** into **Applications**. |
-| Windows 10/11 (most PCs) | `kit-0.0.8-windows-x86_64.zip` | Right-click → **Extract All**, then run **kit-editor.exe**. |
-| Windows 11 on ARM | `kit-0.0.8-windows-arm64.zip` | Same as above. |
-| Ubuntu / Debian | `kit_0.0.8_amd64.deb` (or `_arm64.deb`) | `sudo apt install ./kit_0.0.8_amd64.deb`, then open Kit from your apps. |
-| Other Linux | `kit-0.0.8-linux-x86_64.tar.gz` (or `-aarch64`) | `tar -xzf kit-0.0.8-linux-x86_64.tar.gz && cd kit-0.0.8-linux-x86_64 && ./kit-editor` |
+| Mac (Apple Silicon or Intel) | Look for `kit-0.0.9-macos-arm64.dmg` or `kit-0.0.9-macos-x86_64.dmg`. Older downloads: [`kit-0.0.4-macos-arm64.dmg`](https://github.com/caraveo/kit/releases/download/v0.0.4/kit-0.0.4-macos-arm64.dmg) or [`kit-0.0.4-macos-x86_64.dmg`](https://github.com/caraveo/kit/releases/download/v0.0.4/kit-0.0.4-macos-x86_64.dmg) | Open it and drag **Kit** into **Applications**. |
+| Windows 10/11 (most PCs) | `kit-0.0.9-windows-x86_64.zip` | Right-click → **Extract All**, then run **kit-editor.exe**. |
+| Windows 11 on ARM | `kit-0.0.9-windows-arm64.zip` | Same as above. |
+| Ubuntu / Debian | `kit_0.0.9_amd64.deb` (or `_arm64.deb`) | `sudo apt install ./kit_0.0.9_amd64.deb`, then open Kit from your apps. |
+| Other Linux | `kit-0.0.9-linux-x86_64.tar.gz` (or `-aarch64`) | `tar -xzf kit-0.0.9-linux-x86_64.tar.gz && cd kit-0.0.9-linux-x86_64 && ./kit-editor` |
 
 Not sure which Mac you have? Apple menu → **About This Mac**: "Chip: Apple M…" means Apple Silicon, "Processor: Intel…" means Intel.
 

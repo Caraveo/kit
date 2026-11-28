@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.0.9: Windows build and launcher fixes
+
+- Fixed Windows DirectX 12 dependency resolution by aligning `gpu-allocator` with the Windows 0.62 bindings used by `wgpu`.
+- Made launcher release activation compile on Windows by using platform-specific directory links.
+
 ## v0.0.8: Sky, Radiance, and AI automation
 
 ### Sky Circuit
