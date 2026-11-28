@@ -8,7 +8,7 @@ description = "Create and edit shaders and materials for Kit."
 version = "0.1.0"
 channel = "alpha"
 license = "MIT"
-kit = ">=0.0.6"
+kit = ">=0.0.7"
 platforms = ["linux"]
 architectures = ["x86_64"]
 permissions = ["editor.ui", "project.read", "project.write", "native"]
@@ -46,7 +46,7 @@ max = 16
 key = "spacing"
 type = "number"
 label = "Spacing"
-description = "Field spacing or target spacing on a surface; capped at 256 clumps on models and 4096 on terrain."
+description = "Field spacing or target spacing on a surface; capped at 256 clumps on models and 16384 on terrain."
 default = 0.8
 min = 0.1
 max = 10.0

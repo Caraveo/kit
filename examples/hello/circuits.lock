@@ -25,6 +25,6 @@ enabled = true
 [[circuit]]
 id = "kit.shader"
 version = "0.1.0"
-sha256 = "2f0d6bb207a2958c40fc068ed5110fff24b73cc3422a9fec2688db5d3d578eec"
+sha256 = "2d0137743ffb2e43b651dbfc9ee9a80ccca15e6ecc4b8ae0d2004df82c544b1c"
 source = "local build of /home/caraveo/.copilot/session-state/74e1f4fe-42aa-4fa7-921d-7f20565ec39b/files/shaders-local"
 enabled = true

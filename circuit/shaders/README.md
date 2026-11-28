@@ -16,8 +16,11 @@ inspector, including Grass length to change blade height. Longer grass sways
 more in the wind (with a capped sway angle). On a model, grass is scattered over all sides of its mesh; Rows
 and Columns control minimum density, and Spacing controls density (up to
 256 clumps). On terrain, grass covers the full top surface and follows its
-height and slope; Spacing controls density up to 4096 clumps, so large terrains
-may be sparse. The grass follows object transforms, but not model vertex
+height and slope; Spacing controls density up to 16384 clumps, so large terrains
+may be sparse. Desktop Vulkan places and animates terrain grass on the GPU in
+one instanced draw, with longer blades curving more. Model and flat-field grass
+still use CPU placement and X scripts and sway as straight cards. The grass
+follows object transforms, but not model vertex
 animation or deformations. Without a model or terrain, it creates a flat
 field. It appears when Play starts and uses the Circuit's packaged shader and
 X scripts without replacing the object's own script. Disabling or uninstalling

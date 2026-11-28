@@ -14,8 +14,8 @@ mod swapchain;
 pub use ash::{self, vk};
 pub use gpu_allocator::MemoryLocation;
 pub use pipeline::{
-    Blend, PipelineDesc, ShaderModule, VertexLayout, compile_wgsl, compile_wgsl_spirv, create_pipeline,
-    create_pipeline_with_fragment, validate_material_fragment,
+    Blend, PipelineDesc, ShaderModule, VertexLayout, compile_wgsl, compile_wgsl_spirv, create_instanced_pipeline,
+    create_pipeline, create_pipeline_with_fragment, validate_material_fragment,
 };
 pub use resources::{Buffer, Image};
 pub use swapchain::{FRAMES_IN_FLIGHT, FrameInfo, Presenter};

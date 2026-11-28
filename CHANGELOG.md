@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.0.7: Shaders and grass
+
+- The early Shaders Circuit includes a visual editor, GPU preview, and desktop
+  Vulkan material shaders.
+- Add the Grass Circuit component to models, terrain, or empty objects. Terrain
+  grass is placed and animated on the GPU, with longer blades curving more;
+  model and field grass use X scripts.
+- Compatible Vulkan main-pass draws are instanced; transparent draws retain
+  their order.
+- Water shaders are planned next.
+
 ## v0.0.6: Cinematics, Particles, Fog and a much bigger x
 
 ### Cinematics (new, as a Circuit)

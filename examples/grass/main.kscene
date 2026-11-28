@@ -16739,6 +16739,43 @@
         "rows": 8,
         "spacing": 0.8
       }
+    },
+    {
+      "id": 2,
+      "name": "Cube",
+      "transform": {
+        "translation": [
+          0.0,
+          0.5,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "model": {
+        "mesh": "Cube",
+        "animation_speed": 1.0,
+        "animation_loop": true,
+        "animation_enabled": true,
+        "color": [
+          0.76,
+          0.66,
+          1.0,
+          1.0
+        ],
+        "texture": "",
+        "unlit": false,
+        "visible": true
+      }
     }
   ]
 }

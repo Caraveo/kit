@@ -167,7 +167,7 @@ pub struct Overlay {
 }
 
 /// Which pipeline a draw uses.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Pass {
     /// Lit mesh, depth-written (wireframe when the view asks for it).
     Opaque,
@@ -191,6 +191,66 @@ pub struct DrawItem {
     /// Compiled fragment shader asset; empty uses the built-in material.
     pub fragment_shader: String,
     pub uniforms: DrawUniforms,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct BatchKey {
+    geometry: Geometry,
+    first: u32,
+    count: Option<u32>,
+    pass: Pass,
+    texture: String,
+    fragment_shader: String,
+}
+
+impl From<&DrawItem> for BatchKey {
+    fn from(item: &DrawItem) -> Self {
+        Self {
+            geometry: item.geometry.clone(),
+            first: item.first,
+            count: item.count,
+            pass: item.pass,
+            texture: item.texture.clone(),
+            fragment_shader: item.fragment_shader.clone(),
+        }
+    }
+}
+
+pub struct DrawBatch {
+    pub item: DrawItem,
+    pub first_instance: u32,
+    pub instance_count: u32,
+}
+
+/// Group compatible opaque items; blended items are grouped only when adjacent.
+pub fn batches(items: &[DrawItem], reorder: bool) -> (Vec<DrawBatch>, Vec<DrawUniforms>) {
+    let mut groups: Vec<(DrawItem, Vec<DrawUniforms>)> = Vec::new();
+    let mut indices = HashMap::new();
+    for item in items {
+        let key = BatchKey::from(item);
+        let index = if reorder {
+            indices.get(&key).copied()
+        } else {
+            groups.last().filter(|(last, _)| BatchKey::from(last) == key).map(|_| groups.len() - 1)
+        };
+        if let Some(index) = index {
+            groups[index].1.push(item.uniforms);
+        } else {
+            if reorder {
+                indices.insert(key, groups.len());
+            }
+            groups.push((item.clone(), vec![item.uniforms]));
+        }
+    }
+    let mut batches = Vec::with_capacity(groups.len());
+    let mut instances = Vec::with_capacity(items.len());
+    for (item, uniforms) in groups {
+        let first_instance = instances.len() as u32;
+        let instance_count = uniforms.len() as u32;
+        instances.extend(uniforms);
+        batches.push(DrawBatch { item, first_instance, instance_count });
+    }
+    (batches, instances)
 }
 
 #[derive(Clone, Debug)]
@@ -356,8 +416,7 @@ pub fn draw_list<'a>(world: &World, view: &View, imported: impl Fn(&str) -> Opti
 
 /// Live fog clouds as soft, camera-facing layers.
 fn fog_items(world: &World, view: &View, blended: &mut Vec<(f32, DrawItem)>) {
-    let (Some(states), Some(emitters)) =
-        (world.storage::<kit_fog::FogState>(), world.storage::<kit_fog::FogEmitter>())
+    let (Some(states), Some(emitters)) = (world.storage::<kit_fog::FogState>(), world.storage::<kit_fog::FogEmitter>())
     else {
         return;
     };
@@ -371,11 +430,8 @@ fn fog_items(world: &World, view: &View, blended: &mut Vec<(f32, DrawItem)>) {
         let density = emitter.density.clamp(0.0, 4.0);
         color.w *= density;
         let round = if emitter.texture.trim().is_empty() { 1.0 } else { 0.0 };
-        let emission = if emitter.kind == kit_fog::FogKind::Radiance {
-            color.truncate() * (density * 1.5)
-        } else {
-            Vec3::ZERO
-        };
+        let emission =
+            if emitter.kind == kit_fog::FogKind::Radiance { color.truncate() * (density * 1.5) } else { Vec3::ZERO };
         let alpha_scale = match emitter.kind {
             kit_fog::FogKind::Ghost => 0.65,
             kit_fog::FogKind::Smog => 0.8,
@@ -386,8 +442,11 @@ fn fog_items(world: &World, view: &View, blended: &mut Vec<(f32, DrawItem)>) {
             if alpha <= 0.002 {
                 continue;
             }
-            let model =
-                Mat4::from_scale_rotation_translation(Vec3::splat(cloud.size * cloud.surface_scale), face, cloud.position);
+            let model = Mat4::from_scale_rotation_translation(
+                Vec3::splat(cloud.size * cloud.surface_scale),
+                face,
+                cloud.position,
+            );
             blended.push((
                 (view.view * cloud.position.extend(1.0)).z,
                 DrawItem {
@@ -524,6 +583,34 @@ mod particle_tests {
     use kit_core::{App, RunMode};
     use kit_gamesys::{Camera, GameSysModule, ParticleEmitter};
     use kit_scene::{SceneModule, Transform};
+
+    #[test]
+    fn batches_compatible_items_without_reordering_transparency() {
+        let item = |shader: &str, x: f32, pass| DrawItem {
+            geometry: Geometry::Builtin(MeshKind::Cube),
+            first: 0,
+            count: None,
+            pass,
+            texture: String::new(),
+            fragment_shader: shader.into(),
+            uniforms: uniforms(Mat4::from_translation(Vec3::new(x, 0.0, 0.0)), Vec4::ONE, [0.0; 4], [0.0; 4], [0.0; 4]),
+        };
+        let mut opaque: Vec<_> = (0..1000).map(|i| item("a", i as f32, Pass::Opaque)).collect();
+        opaque.insert(1, item("b", 9.0, Pass::Opaque));
+        let (grouped, instances) = batches(&opaque, true);
+        assert_eq!(grouped.len(), 2);
+        assert_eq!(grouped[0].instance_count, 1000);
+        assert_eq!(instances.len(), 1001);
+        let transparent = [
+            item("a", 0.0, Pass::Blended),
+            item("b", 1.0, Pass::Blended),
+            item("a", 2.0, Pass::Blended),
+            item("a", 3.0, Pass::Blended),
+        ];
+        let (groups, instances) = batches(&transparent, false);
+        assert_eq!(groups.iter().map(|b| b.instance_count).collect::<Vec<_>>(), [1, 1, 2]);
+        assert_eq!(instances.iter().map(|i| i.model[3][0]).collect::<Vec<_>>(), [0.0, 1.0, 2.0, 3.0]);
+    }
 
     fn scene(camera: Camera, cam_at: Transform) -> App {
         let mut app = App::new();

@@ -1,14 +1,13 @@
 //! Distribute grass over a model's local-space triangle surfaces.
 
-use anyhow::{ensure, Context, Result};
+use anyhow::{Context, Result, ensure};
 use glam::{Mat4, Quat, Vec3};
-use kit_gamesys::{Model, Terrain};
+use kit_gamesys::Model;
 use kit_render::MeshData;
 use kit_resource::Resources;
 use kit_scene::Transform;
 
 const MAX_CLUMPS: usize = 256;
-const MAX_TERRAIN_CLUMPS: usize = 4096;
 
 fn triangles(mesh: &MeshData) -> impl Iterator<Item = [Vec3; 3]> + '_ {
     mesh.indices.chunks_exact(3).filter_map(|indices| {
@@ -106,53 +105,6 @@ pub fn placements(res: &Resources, model: &Model, world: Mat4, spacing: f32, min
         ));
     }
     Ok(placements)
-}
-
-pub fn terrain_placements(terrain: &Terrain, world: Mat4, spacing: f32) -> Result<Vec<Transform>> {
-    ensure!(world.is_finite() && world.determinant().abs() > 1e-10, "terrain transform has zero or invalid scale");
-    ensure!(terrain.size.is_finite() && terrain.size > 0.0 && terrain.resolution >= 2, "invalid terrain");
-    ensure!(
-        terrain.heights.len() >= (terrain.resolution as usize).saturating_mul(terrain.resolution as usize),
-        "invalid terrain height grid"
-    );
-    let inverse = world.inverse();
-    let width = world.transform_vector3(Vec3::X).length() * terrain.size;
-    let depth = world.transform_vector3(Vec3::Z).length() * terrain.size;
-    let desired_x = (width / spacing).ceil().max(1.0);
-    let desired_z = (depth / spacing).ceil().max(1.0);
-    let factor = ((desired_x as f64 * desired_z as f64) / MAX_TERRAIN_CLUMPS as f64).sqrt().max(1.0);
-    let columns = ((desired_x as f64 / factor).floor() as usize).clamp(1, MAX_TERRAIN_CLUMPS);
-    let rows = ((desired_z as f64 / factor).floor() as usize).clamp(1, MAX_TERRAIN_CLUMPS / columns);
-    let mut result = Vec::with_capacity(rows * columns);
-    let grid_max = (terrain.resolution - 1) as f32;
-    for z in 0..rows {
-        for x in 0..columns {
-            let i = z * columns + x;
-            let fx = (x as f32 + 0.25 + radical_inverse(i + 1, 2) * 0.5) / columns as f32 * grid_max;
-            let fz = (z as f32 + 0.25 + radical_inverse(i + 1, 3) * 0.5) / rows as f32 * grid_max;
-            let gx = (fx.floor() as u32).min(terrain.resolution - 2);
-            let gz = (fz.floor() as u32).min(terrain.resolution - 2);
-            let (tx, tz) = (fx - gx as f32, fz - gz as f32);
-            let a = terrain.vertex(gx, gz);
-            let b = terrain.vertex(gx + 1, gz);
-            let c = terrain.vertex(gx, gz + 1);
-            let d = terrain.vertex(gx + 1, gz + 1);
-            let (position, normal) = if tx + tz <= 1.0 {
-                (a + (b - a) * tx + (c - a) * tz, (c - a).cross(b - a).normalize_or_zero())
-            } else {
-                (d + (c - d) * (1.0 - tx) + (b - d) * (1.0 - tz), (c - b).cross(d - b).normalize_or_zero())
-            };
-            result.push(placement(
-                world,
-                inverse,
-                position,
-                normal,
-                radical_inverse(i + 1, 5) * std::f32::consts::TAU,
-                1.0,
-            ));
-        }
-    }
-    Ok(result)
 }
 
 /// Rotation-invariant metric of a transform's linear part.
@@ -271,37 +223,5 @@ mod tests {
             let blade = world.transform_vector3(p.rotation * Vec3::Y).normalize();
             assert!(blade.dot(normal) > 0.999, "{blade:?} {normal:?}");
         }
-    }
-
-    #[test]
-    fn terrain_covers_extent_and_follows_rendered_triangles() {
-        let mut terrain = Terrain::flat(8.0, 2);
-        terrain.heights = vec![0.0, 2.0, 1.0, 5.0];
-        let world = Mat4::from_scale_rotation_translation(
-            Vec3::new(-2.0, 3.0, 0.5),
-            Quat::from_rotation_z(0.3),
-            Vec3::new(1.0, 2.0, 3.0),
-        );
-        let points = terrain_placements(&terrain, world, 1.0).unwrap();
-        assert_eq!(points.len(), 64);
-        assert!(points.iter().any(|p| p.translation.x < -3.5));
-        assert!(points.iter().any(|p| p.translation.x > 3.5));
-        assert!(points.iter().any(|p| p.translation.z < -3.0));
-        assert!(points.iter().any(|p| p.translation.z > 3.0));
-        for p in points {
-            let tx = (p.translation.x + 4.0) / 8.0;
-            let tz = (p.translation.z + 4.0) / 8.0;
-            let (height, normal) = if tx + tz <= 1.0 {
-                (2.0 * tx + tz, Vec3::new(-2.0, 8.0, -1.0))
-            } else {
-                (5.0 - 4.0 * (1.0 - tx) - 3.0 * (1.0 - tz), Vec3::new(-4.0, 8.0, -3.0))
-            };
-            assert!((p.translation.y - height).abs() < 1e-5);
-            let normal = world.inverse().transpose().transform_vector3(normal).normalize();
-            let blade = world.transform_vector3(p.rotation * Vec3::Y).normalize();
-            assert!(blade.dot(normal) > 0.999);
-        }
-        assert_eq!(terrain_placements(&Terrain::default(), Mat4::IDENTITY, 0.8).unwrap().len(), MAX_TERRAIN_CLUMPS);
-        assert!(terrain_placements(&terrain, Mat4::from_scale(Vec3::ZERO), 1.0).is_err());
     }
 }

@@ -32,6 +32,39 @@ pub use obj::{load_obj, parse_obj};
 #[cfg(feature = "vulkan")]
 pub use vulkan::{Renderer, Target};
 
+/// Play-only terrain grass rendered procedurally by the GPU.
+pub struct TerrainGrass {
+    pub terrain: Entity,
+    pub spacing: f32,
+    pub length: f32,
+    pub shader: String,
+}
+
+pub fn terrain_grass_grid(terrain: &Terrain, transform: Mat4, spacing: f32) -> Option<(u32, u32)> {
+    if !terrain.size.is_finite()
+        || terrain.size <= 0.0
+        || terrain.resolution < 2
+        || !spacing.is_finite()
+        || spacing <= 0.0
+        || !transform.is_finite()
+        || transform.determinant().abs() <= 1e-10
+    {
+        return None;
+    }
+    let width = transform.transform_vector3(Vec3::X).length() * terrain.size;
+    let depth = transform.transform_vector3(Vec3::Z).length() * terrain.size;
+    let x = (f64::from(width) / f64::from(spacing)).ceil().max(1.0);
+    let z = (f64::from(depth) / f64::from(spacing)).ceil().max(1.0);
+    if !x.is_finite() || !z.is_finite() {
+        return None;
+    }
+    const LIMIT: u32 = 16384;
+    let factor = (x * z / f64::from(LIMIT)).sqrt().max(1.0);
+    let columns = ((x / factor).floor() as u32).clamp(1, LIMIT);
+    let rows = ((z / factor).floor() as u32).clamp(1, LIMIT / columns);
+    Some((columns, rows))
+}
+
 /// The built-in shaders (WGSL), shared by the Vulkan renderer and the web player.
 pub const SHADER_SRC: &str = include_str!("shaders.wgsl");
 
@@ -232,5 +265,15 @@ mod terrain_tests {
             let [a, b, c] = [tri[0], tri[1], tri[2]].map(|k| Vec3::from(v[k as usize].pos));
             assert!((b - a).cross(c - a).y > 0.0, "counter-clockwise from above");
         }
+    }
+
+    #[test]
+    fn terrain_grass_grid_respects_spacing_scale_and_budget() {
+        let t = Terrain::flat(64.0, 3);
+        assert_eq!(terrain_grass_grid(&t, Mat4::IDENTITY, 0.8), Some((80, 80)));
+        assert_eq!(terrain_grass_grid(&t, Mat4::from_scale(Vec3::new(2.0, 1.0, 0.5)), 1.0), Some((128, 32)));
+        let (x, z) = terrain_grass_grid(&t, Mat4::IDENTITY, 0.1).unwrap();
+        assert!(x * z <= 16384);
+        assert!(terrain_grass_grid(&t, Mat4::ZERO, 1.0).is_none());
     }
 }

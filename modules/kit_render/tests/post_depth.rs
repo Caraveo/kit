@@ -180,6 +180,190 @@ fn compiled_material_shader_renders_without_the_editor_circuit() {
 }
 
 #[test]
+fn terrain_grass_placement_and_wind_render_on_vulkan() {
+    let Ok(gfx) = Gfx::new(None, "terrain grass test") else {
+        eprintln!("no Vulkan device: skipped");
+        return;
+    };
+    let words = kit_graphics::compile_wgsl_spirv(
+        "@fragment fn fs_main() -> @location(0) vec4<f32> { return vec4<f32>(1.0, 0.0, 0.0, 1.0); }",
+        "grass test",
+    )
+    .unwrap();
+    let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+    let mut world = World::new();
+    world.insert_resource(kit_resource::Resources::in_memory([("grass.spv".into(), bytes)].into_iter().collect()));
+    let terrain = kit_scene::spawn_node(&mut world, "Terrain", Transform::IDENTITY);
+    world.insert(terrain, kit_gamesys::Terrain::flat(0.1, 2));
+    let grass = kit_scene::spawn_node(&mut world, "Grass", Transform::IDENTITY);
+    world.insert(grass, kit_render::TerrainGrass { terrain, spacing: 1.0, length: 1.0, shader: "grass.spv".into() });
+    kit_scene::propagate_transforms(&mut world);
+    let mut renderer = Renderer::new(&gfx).unwrap();
+    let extent = vk::Extent2D { width: 128, height: 128 };
+    let format = vk::Format::R8G8B8A8_UNORM;
+    let mut image = Image::new(
+        &gfx,
+        extent,
+        format,
+        vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::TRANSFER_SRC,
+        vk::SampleCountFlags::TYPE_1,
+        "terrain grass target",
+    )
+    .unwrap();
+    let target = Target { image: image.image, view: image.view, extent, format };
+    let mut v = view(true);
+    v.view = glam::camera::rh::view::look_at_mat4(Vec3::new(0.0, 0.5, 5.0), Vec3::new(0.0, 0.5, 0.0), Vec3::Y);
+    v.proj = glam::camera::rh::proj::vulkan::orthographic(-1.5, 1.5, -1.5, 1.5, 0.1, 20.0);
+    v.post = false;
+    let render = |renderer: &mut Renderer, world: &World, v: &View| {
+        renderer.prepare(&gfx, world);
+        let mut result = Ok(());
+        gfx.one_shot(|cmd| {
+            gfx.image_barrier(
+                cmd,
+                image.image,
+                vk::ImageAspectFlags::COLOR,
+                vk::ImageLayout::UNDEFINED,
+                vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL,
+                (vk::PipelineStageFlags::TOP_OF_PIPE, vk::AccessFlags::empty()),
+                (vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT, vk::AccessFlags::COLOR_ATTACHMENT_WRITE),
+            );
+            result = renderer.render(&gfx, cmd, 0, &target, v, world);
+        })
+        .unwrap();
+        result.unwrap();
+        image.read_back(&gfx, vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL).unwrap()
+    };
+    let first = render(&mut renderer, &world, &v);
+    assert!(first.chunks_exact(4).any(|p| p[0] > 240 && p[1] < 5), "grass should render");
+    v.time = 1.0;
+    let windy = render(&mut renderer, &world, &v);
+    assert_ne!(first, windy, "wind should move vertices");
+    world.get_mut::<kit_gamesys::Terrain>(terrain).unwrap().heights.fill(0.5);
+    let raised = render(&mut renderer, &world, &v);
+    let average_y = |pixels: &[u8]| {
+        let rows: Vec<_> =
+            pixels.chunks_exact(4).enumerate().filter(|(_, p)| p[0] > 240 && p[1] < 5).map(|(i, _)| i / 128).collect();
+        assert!(!rows.is_empty());
+        rows.iter().sum::<usize>() as f32 / rows.len() as f32
+    };
+    assert!((average_y(&raised) - average_y(&windy)).abs() > 10.0, "grass should follow terrain height");
+    world.insert_resource(kit_resource::Resources::in_memory(
+        [("grass.spv".into(), include_bytes!("../../../circuit/shaders/grass/grass.spv").to_vec())]
+            .into_iter()
+            .collect(),
+    ));
+    let real_grass = render(&mut renderer, &world, &v);
+    assert!(
+        real_grass
+            .chunks_exact(4)
+            .any(|p| u16::from(p[1]) > u16::from(p[0]) * 2 && u16::from(p[1]) > u16::from(p[2]) * 2),
+        "grass material should render"
+    );
+    world.get_mut::<kit_gamesys::Terrain>(terrain).unwrap().size = 64.0;
+    world.get_mut::<kit_render::TerrainGrass>(grass).unwrap().spacing = 0.1;
+    assert_eq!(
+        kit_render::terrain_grass_grid(&world.get::<kit_gamesys::Terrain>(terrain).unwrap(), glam::Mat4::IDENTITY, 0.1),
+        Some((128, 128))
+    );
+    let field = render(&mut renderer, &world, &v);
+    assert!(field.chunks_exact(4).any(|p| u16::from(p[1]) > u16::from(p[0]) * 2));
+    image.destroy(&gfx);
+    renderer.destroy(&gfx);
+}
+
+#[test]
+fn compatible_models_render_as_instances_with_distinct_transforms_and_colors() {
+    let Ok(gfx) = Gfx::new(None, "instanced models") else {
+        eprintln!("no Vulkan device: skipped");
+        return;
+    };
+    let mut world = World::new();
+    for (x, color) in [(-2.0, Vec4::new(1.0, 0.0, 0.0, 1.0)), (2.0, Vec4::new(0.0, 0.0, 1.0, 1.0))] {
+        let entity = kit_scene::spawn_node(&mut world, "Cube", Transform::from_xyz(x, 0.0, -5.0));
+        world.insert(entity, Model { mesh: MeshKind::Cube, color, unlit: true, ..Default::default() });
+    }
+    kit_scene::propagate_transforms(&mut world);
+    let v = view(true);
+    let list = kit_render::draw::draw_list(&world, &v, |_| None);
+    let (batches, _) = kit_render::draw::batches(&list.opaque, true);
+    assert_eq!(batches.len(), 1);
+    assert_eq!(batches[0].instance_count, 2);
+    let mut renderer = Renderer::new(&gfx).unwrap();
+    let extent = vk::Extent2D { width: 64, height: 64 };
+    let format = vk::Format::R8G8B8A8_UNORM;
+    let mut image = Image::new(
+        &gfx,
+        extent,
+        format,
+        vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::TRANSFER_SRC,
+        vk::SampleCountFlags::TYPE_1,
+        "instanced test",
+    )
+    .unwrap();
+    let target = Target { image: image.image, view: image.view, extent, format };
+    let render = |renderer: &mut Renderer, world: &World| {
+        renderer.prepare(&gfx, world);
+        let mut result = Ok(());
+        gfx.one_shot(|cmd| {
+            gfx.image_barrier(
+                cmd,
+                image.image,
+                vk::ImageAspectFlags::COLOR,
+                vk::ImageLayout::UNDEFINED,
+                vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL,
+                (vk::PipelineStageFlags::TOP_OF_PIPE, vk::AccessFlags::empty()),
+                (vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT, vk::AccessFlags::COLOR_ATTACHMENT_WRITE),
+            );
+            result = renderer.render(&gfx, cmd, 0, &target, &v, world);
+        })
+        .unwrap();
+        result.unwrap();
+        image.read_back(&gfx, vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL).unwrap()
+    };
+    let pixels = render(&mut renderer, &world);
+    let left = &pixels[(32 * 64 + 19) * 4..][..4];
+    let right = &pixels[(32 * 64 + 45) * 4..][..4];
+    assert!(left[0] > 240 && left[2] < 5, "{left:?}");
+    assert!(right[2] > 240 && right[0] < 5, "{right:?}");
+    let words = kit_graphics::compile_wgsl_spirv(
+        "@fragment fn fs_main() -> @location(0) vec4<f32> { return vec4<f32>(0.0, 1.0, 0.0, 1.0); }",
+        "instanced",
+    )
+    .unwrap();
+    world.insert_resource(kit_resource::Resources::in_memory(
+        [("green.spv".into(), words.iter().flat_map(|w| w.to_le_bytes()).collect())].into_iter().collect(),
+    ));
+    for entity in world.query::<(Model,)>() {
+        world.get_mut::<Model>(entity).unwrap().fragment_shader = "green.spv".into();
+    }
+    let pixels = render(&mut renderer, &world);
+    for x in [19, 45] {
+        let pixel = &pixels[(32 * 64 + x) * 4..][..4];
+        assert!(pixel[1] > 240 && pixel[0] < 5, "{pixel:?}");
+    }
+    let entities = world.query::<(Model,)>();
+    for (i, entity) in entities.iter().enumerate() {
+        let mut model = world.get_mut::<Model>(*entity).unwrap();
+        model.mesh = MeshKind::Quad;
+        model.fragment_shader.clear();
+        model.color = if i == 0 { Vec4::new(1.0, 0.0, 0.0, 0.5) } else { Vec4::new(0.0, 0.0, 1.0, 0.5) };
+        drop(model);
+        world.get_mut::<Transform>(*entity).unwrap().translation =
+            Vec3::new(0.0, 0.0, if i == 0 { -6.0 } else { -5.0 });
+    }
+    kit_scene::propagate_transforms(&mut world);
+    let batched = render(&mut renderer, &world);
+    world.get_mut::<Model>(entities[1]).unwrap().texture = "absent.png".into();
+    let separate = render(&mut renderer, &world);
+    let index = (32 * 64 + 32) * 4;
+    assert_eq!(&batched[index..index + 4], &separate[index..index + 4], "blending must preserve order");
+    assert!(batched[index + 2] > batched[index], "near blue quad must draw last");
+    image.destroy(&gfx);
+    renderer.destroy(&gfx);
+}
+
+#[test]
 fn grass_material_draws_blades_and_discards_gaps() {
     let Ok(gfx) = Gfx::new(None, "kit grass shader test") else {
         eprintln!("no Vulkan device: skipped");

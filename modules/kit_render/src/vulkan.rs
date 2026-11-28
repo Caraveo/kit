@@ -24,6 +24,13 @@ const FRAMES: usize = kit_graphics::FRAMES_IN_FLIGHT;
 const UBO_STRIDE: u64 = 256;
 const MAX_TEXTURES: u32 = 512;
 
+fn instance_layout() -> VertexLayout {
+    VertexLayout {
+        stride: std::mem::size_of::<DrawUniforms>() as u32,
+        attributes: (0..8).map(|i| (3 + i, vk::Format::R32G32B32A32_SFLOAT, i * 16)).collect(),
+    }
+}
+
 /// The image the renderer draws into. It must be in `COLOR_ATTACHMENT_OPTIMAL`
 /// and stays in that layout.
 #[derive(Clone, Copy, Debug)]
@@ -73,6 +80,8 @@ struct MaterialShader {
     modified: Option<SystemTime>,
     shader: Option<ShaderModule>,
     pipelines: HashMap<vk::Format, Option<(vk::Pipeline, vk::Pipeline)>>,
+    instanced_pipelines: HashMap<vk::Format, Option<(vk::Pipeline, vk::Pipeline)>>,
+    terrain_grass_pipelines: HashMap<vk::Format, Option<vk::Pipeline>>,
 }
 
 impl MaterialShader {
@@ -82,6 +91,13 @@ impl MaterialShader {
                 gfx.device.destroy_pipeline(opaque, None);
                 gfx.device.destroy_pipeline(blended, None);
             }
+            for (opaque, blended) in self.instanced_pipelines.drain().filter_map(|(_, pipelines)| pipelines) {
+                gfx.device.destroy_pipeline(opaque, None);
+                gfx.device.destroy_pipeline(blended, None);
+            }
+            for pipeline in self.terrain_grass_pipelines.drain().filter_map(|(_, pipeline)| pipeline) {
+                gfx.device.destroy_pipeline(pipeline, None);
+            }
         }
         if let Some(mut shader) = self.shader.take() {
             shader.destroy(gfx);
@@ -89,11 +105,21 @@ impl MaterialShader {
     }
 }
 
+struct GrassHeights {
+    fingerprint: u64,
+    buffer: Buffer,
+    set: vk::DescriptorSet,
+}
+
 struct Pipelines {
     terrain: vk::Pipeline,
     terrain_wire: Option<vk::Pipeline>,
     mesh: vk::Pipeline,
     mesh_blend: vk::Pipeline,
+    mesh_instanced: vk::Pipeline,
+    mesh_blend_instanced: vk::Pipeline,
+    wire_instanced: Option<vk::Pipeline>,
+    sprite_instanced: vk::Pipeline,
     wire: Option<vk::Pipeline>,
     sprite: vk::Pipeline,
     grid: vk::Pipeline,
@@ -115,11 +141,13 @@ pub struct Renderer {
     shader: ShaderModule,
     set0_layout: vk::DescriptorSetLayout,
     set1_layout: vk::DescriptorSetLayout,
+    grass_layout: vk::DescriptorSetLayout,
     layout: vk::PipelineLayout,
     pool: vk::DescriptorPool,
     sampler: vk::Sampler,
     ubo: Buffer,
     ubo_set: vk::DescriptorSet,
+    instance_buffers: Vec<Option<Buffer>>,
     pipelines: HashMap<vk::Format, Pipelines>,
     meshes: HashMap<MeshKind, GpuMesh>,
     imported_meshes: HashMap<PathBuf, Option<ImportedMesh>>,
@@ -129,6 +157,7 @@ pub struct Renderer {
     last_material_check: Instant,
     /// Terrain meshes per entity, with the fingerprint they were built from.
     terrains: HashMap<Entity, (u64, GpuMesh)>,
+    grass_heights: HashMap<Entity, GrassHeights>,
     /// CPU-deformed meshes per entity (revision, mesh, colored layout).
     deformed: HashMap<Entity, (u64, GpuMesh, bool)>,
     /// Replaced meshes, destroyed once the frames using them have finished.
@@ -174,7 +203,15 @@ impl Renderer {
                 ]),
                 None,
             )?;
-            let layouts = [set0_layout, set1_layout];
+            let grass_layout = device.create_descriptor_set_layout(
+                &vk::DescriptorSetLayoutCreateInfo::default().bindings(&[vk::DescriptorSetLayoutBinding::default()
+                    .binding(0)
+                    .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
+                    .descriptor_count(1)
+                    .stage_flags(vk::ShaderStageFlags::VERTEX)]),
+                None,
+            )?;
+            let layouts = [set0_layout, set1_layout, grass_layout, grass_layout];
             let push = [vk::PushConstantRange::default()
                 .stage_flags(vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT)
                 .size(std::mem::size_of::<DrawUniforms>() as u32)];
@@ -185,7 +222,7 @@ impl Renderer {
             let pool = device.create_descriptor_pool(
                 &vk::DescriptorPoolCreateInfo::default()
                     .flags(vk::DescriptorPoolCreateFlags::FREE_DESCRIPTOR_SET)
-                    .max_sets(MAX_TEXTURES + 1)
+                    .max_sets(MAX_TEXTURES * 2 + 1)
                     .pool_sizes(&[
                         vk::DescriptorPoolSize { ty: vk::DescriptorType::UNIFORM_BUFFER_DYNAMIC, descriptor_count: 1 },
                         vk::DescriptorPoolSize {
@@ -193,6 +230,10 @@ impl Renderer {
                             descriptor_count: MAX_TEXTURES,
                         },
                         vk::DescriptorPoolSize { ty: vk::DescriptorType::SAMPLER, descriptor_count: MAX_TEXTURES },
+                        vk::DescriptorPoolSize {
+                            ty: vk::DescriptorType::STORAGE_BUFFER,
+                            descriptor_count: MAX_TEXTURES,
+                        },
                     ]),
                 None,
             )?;
@@ -261,14 +302,17 @@ impl Renderer {
                 shader,
                 set0_layout,
                 set1_layout,
+                grass_layout,
                 layout,
                 pool,
                 sampler,
                 ubo,
                 ubo_set,
+                instance_buffers: (0..FRAMES * MAX_VIEWS_PER_FRAME).map(|_| None).collect(),
                 pipelines: HashMap::new(),
                 meshes,
                 terrains: HashMap::new(),
+                grass_heights: HashMap::new(),
                 deformed: HashMap::new(),
                 retired: Vec::new(),
                 prepared: 0,
@@ -353,6 +397,12 @@ impl Renderer {
                 gfx,
                 &PipelineDesc { cull: vk::CullModeFlags::NONE, ..base(c"vs_mesh", c"fs_mesh") },
             )?;
+            let mesh_instanced = kit_graphics::create_instanced_pipeline(
+                gfx,
+                &PipelineDesc { cull: vk::CullModeFlags::NONE, ..base(c"vs_instanced", c"fs_mesh") },
+                &self.shader,
+                &instance_layout(),
+            )?;
             let wire = if gfx.caps.wireframe {
                 Some(kit_graphics::create_pipeline(
                     gfx,
@@ -361,6 +411,20 @@ impl Renderer {
                         cull: vk::CullModeFlags::NONE,
                         ..base(c"vs_mesh", c"fs_mesh")
                     },
+                )?)
+            } else {
+                None
+            };
+            let wire_instanced = if gfx.caps.wireframe {
+                Some(kit_graphics::create_instanced_pipeline(
+                    gfx,
+                    &PipelineDesc {
+                        polygon: vk::PolygonMode::LINE,
+                        cull: vk::CullModeFlags::NONE,
+                        ..base(c"vs_instanced", c"fs_mesh")
+                    },
+                    &self.shader,
+                    &instance_layout(),
                 )?)
             } else {
                 None
@@ -374,6 +438,17 @@ impl Renderer {
                     ..base(c"vs_mesh", c"fs_mesh")
                 },
             )?;
+            let mesh_blend_instanced = kit_graphics::create_instanced_pipeline(
+                gfx,
+                &PipelineDesc {
+                    cull: vk::CullModeFlags::NONE,
+                    depth_write: false,
+                    blend: Blend::Alpha,
+                    ..base(c"vs_instanced", c"fs_mesh")
+                },
+                &self.shader,
+                &instance_layout(),
+            )?;
             let sprite = kit_graphics::create_pipeline(
                 gfx,
                 &PipelineDesc {
@@ -382,6 +457,17 @@ impl Renderer {
                     blend: Blend::Alpha,
                     ..base(c"vs_mesh", c"fs_sprite")
                 },
+            )?;
+            let sprite_instanced = kit_graphics::create_instanced_pipeline(
+                gfx,
+                &PipelineDesc {
+                    cull: vk::CullModeFlags::NONE,
+                    depth_write: false,
+                    blend: Blend::Alpha,
+                    ..base(c"vs_instanced", c"fs_sprite")
+                },
+                &self.shader,
+                &instance_layout(),
             )?;
             let grid = kit_graphics::create_pipeline(
                 gfx,
@@ -428,8 +514,23 @@ impl Renderer {
             } else {
                 None
             };
-            self.pipelines
-                .insert(format, Pipelines { terrain, terrain_wire, mesh, mesh_blend, wire, sprite, grid, backdrop });
+            self.pipelines.insert(
+                format,
+                Pipelines {
+                    terrain,
+                    terrain_wire,
+                    mesh,
+                    mesh_blend,
+                    mesh_instanced,
+                    mesh_blend_instanced,
+                    wire_instanced,
+                    sprite_instanced,
+                    wire,
+                    sprite,
+                    grid,
+                    backdrop,
+                },
+            );
         }
         Ok(&self.pipelines[&format])
     }
@@ -476,6 +577,7 @@ impl Renderer {
     /// command recording; uploads are synchronous.
     pub fn prepare(&mut self, gfx: &Gfx, world: &World) {
         self.prepare_terrains(gfx, world);
+        self.prepare_grass_heights(gfx, world);
         self.prepare_deformed(gfx, world);
         let Some(res) = world.try_resource::<Resources>().map(|r| r.clone()) else {
             if !self.material_shaders.is_empty() {
@@ -553,7 +655,7 @@ impl Renderer {
     }
 
     fn prepare_material_shaders(&mut self, gfx: &Gfx, world: &World, resources: &Resources) {
-        let wanted: std::collections::HashSet<String> = world
+        let mut wanted: std::collections::HashSet<String> = world
             .storage::<kit_gamesys::Model>()
             .map(|models| {
                 models
@@ -562,6 +664,9 @@ impl Renderer {
                     .collect()
             })
             .unwrap_or_default();
+        if let Some(grass) = world.storage::<crate::TerrainGrass>() {
+            wanted.extend(grass.iter().map(|(_, grass)| grass.shader.clone()).filter(|path| !path.is_empty()));
+        }
         let changed_root = !self.material_root.as_ref().is_some_and(|root| root.same_source(resources));
         let stale: Vec<_> =
             self.material_shaders.keys().filter(|path| changed_root || !wanted.contains(*path)).cloned().collect();
@@ -605,7 +710,16 @@ impl Renderer {
                     None
                 }
             };
-            self.material_shaders.insert(path, MaterialShader { modified, shader, pipelines: HashMap::new() });
+            self.material_shaders.insert(
+                path,
+                MaterialShader {
+                    modified,
+                    shader,
+                    pipelines: HashMap::new(),
+                    instanced_pipelines: HashMap::new(),
+                    terrain_grass_pipelines: HashMap::new(),
+                },
+            );
         }
     }
 
@@ -623,9 +737,9 @@ impl Renderer {
             if material.pipelines.contains_key(&format) {
                 continue;
             }
-            let base = PipelineDesc {
+            let base = |vs_entry| PipelineDesc {
                 shader: &self.shader,
-                vs_entry: c"vs_mesh",
+                vs_entry,
                 fs_entry: c"fs_main",
                 layout: self.layout,
                 vertex: Some(vertex.clone()),
@@ -639,19 +753,20 @@ impl Renderer {
                 depth_format: Some(DEPTH_FORMAT),
                 samples: self.samples,
             };
-            let result = kit_graphics::create_pipeline_with_fragment(gfx, &base, fragment).and_then(|opaque| {
-                match kit_graphics::create_pipeline_with_fragment(
-                    gfx,
-                    &PipelineDesc { depth_write: false, blend: Blend::Alpha, ..base },
-                    fragment,
-                ) {
-                    Ok(blended) => Ok((opaque, blended)),
-                    Err(error) => {
-                        unsafe { gfx.device.destroy_pipeline(opaque, None) };
-                        Err(error)
+            let result =
+                kit_graphics::create_pipeline_with_fragment(gfx, &base(c"vs_mesh"), fragment).and_then(|opaque| {
+                    match kit_graphics::create_pipeline_with_fragment(
+                        gfx,
+                        &PipelineDesc { depth_write: false, blend: Blend::Alpha, ..base(c"vs_mesh") },
+                        fragment,
+                    ) {
+                        Ok(blended) => Ok((opaque, blended)),
+                        Err(error) => {
+                            unsafe { gfx.device.destroy_pipeline(opaque, None) };
+                            Err(error)
+                        }
                     }
-                }
-            });
+                });
             let pipelines = match result {
                 Ok(pipelines) => Some(pipelines),
                 Err(error) => {
@@ -660,6 +775,65 @@ impl Renderer {
                 }
             };
             material.pipelines.insert(format, pipelines);
+            let result =
+                kit_graphics::create_instanced_pipeline(gfx, &base(c"vs_instanced"), fragment, &instance_layout())
+                    .and_then(|opaque| {
+                        match kit_graphics::create_instanced_pipeline(
+                            gfx,
+                            &PipelineDesc { depth_write: false, blend: Blend::Alpha, ..base(c"vs_instanced") },
+                            fragment,
+                            &instance_layout(),
+                        ) {
+                            Ok(blended) => Ok((opaque, blended)),
+                            Err(error) => {
+                                unsafe { gfx.device.destroy_pipeline(opaque, None) };
+                                Err(error)
+                            }
+                        }
+                    });
+            let pipelines = match result {
+                Ok(pipelines) => Some(pipelines),
+                Err(error) => {
+                    log::error!("instanced material shader {path}: {error:#}");
+                    None
+                }
+            };
+            material.instanced_pipelines.insert(format, pipelines);
+        }
+    }
+
+    fn prepare_terrain_grass_pipelines(&mut self, gfx: &Gfx, world: &World, format: vk::Format) {
+        let Some(grasses) = world.storage::<crate::TerrainGrass>() else { return };
+        for (_, grass) in grasses.iter() {
+            let Some(material) = self.material_shaders.get_mut(&grass.shader) else { continue };
+            let Some(fragment) = &material.shader else { continue };
+            if material.terrain_grass_pipelines.contains_key(&format) {
+                continue;
+            }
+            let desc = PipelineDesc {
+                shader: &self.shader,
+                vs_entry: c"vs_terrain_grass",
+                fs_entry: c"fs_main",
+                layout: self.layout,
+                vertex: None,
+                topology: vk::PrimitiveTopology::TRIANGLE_LIST,
+                cull: vk::CullModeFlags::NONE,
+                polygon: vk::PolygonMode::FILL,
+                depth_test: true,
+                depth_write: true,
+                blend: Blend::None,
+                color_format: format,
+                depth_format: Some(DEPTH_FORMAT),
+                samples: self.samples,
+            };
+            let pipeline = match kit_graphics::create_pipeline_with_fragment(gfx, &desc, fragment) {
+                Ok(pipeline) => Some(pipeline),
+                Err(error) => {
+                    log::error!("terrain grass shader {}: {error:#}", grass.shader);
+                    None
+                }
+            };
+            material.terrain_grass_pipelines.insert(format, pipeline);
         }
     }
 
@@ -798,6 +972,80 @@ impl Renderer {
         }
     }
 
+    fn prepare_grass_heights(&mut self, gfx: &Gfx, world: &World) {
+        let wanted: HashMap<Entity, u64> = world
+            .storage::<crate::TerrainGrass>()
+            .map(|grass| {
+                grass
+                    .iter()
+                    .filter_map(|(_, g)| world.get::<Terrain>(g.terrain).map(|t| (g.terrain, t.fingerprint())))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let stale: Vec<_> = self
+            .grass_heights
+            .iter()
+            .filter_map(|(e, h)| (wanted.get(e) != Some(&h.fingerprint)).then_some(*e))
+            .collect();
+        if !stale.is_empty() {
+            gfx.wait_idle();
+            for e in stale {
+                if let Some(mut heights) = self.grass_heights.remove(&e) {
+                    unsafe {
+                        let _ = gfx.device.free_descriptor_sets(self.pool, &[heights.set]);
+                    }
+                    heights.buffer.destroy(gfx);
+                }
+            }
+        }
+        for (entity, fingerprint) in wanted {
+            if self.grass_heights.contains_key(&entity) {
+                continue;
+            }
+            let Some(terrain) = world.get::<Terrain>(entity) else { continue };
+            if terrain.resolution < 2
+                || terrain.heights.len() < (terrain.resolution as usize).saturating_mul(terrain.resolution as usize)
+            {
+                continue;
+            }
+            let result = (|| -> Result<GrassHeights> {
+                let mut buffer =
+                    Buffer::with_data(gfx, vk::BufferUsageFlags::STORAGE_BUFFER, &terrain.heights, "grass heights")?;
+                let set = match unsafe {
+                    gfx.device.allocate_descriptor_sets(
+                        &vk::DescriptorSetAllocateInfo::default()
+                            .descriptor_pool(self.pool)
+                            .set_layouts(&[self.grass_layout]),
+                    )
+                } {
+                    Ok(sets) => sets[0],
+                    Err(error) => {
+                        buffer.destroy(gfx);
+                        return Err(error.into());
+                    }
+                };
+                let info = [vk::DescriptorBufferInfo::default().buffer(buffer.buffer).offset(0).range(buffer.size)];
+                unsafe {
+                    gfx.device.update_descriptor_sets(
+                        &[vk::WriteDescriptorSet::default()
+                            .dst_set(set)
+                            .dst_binding(0)
+                            .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
+                            .buffer_info(&info)],
+                        &[],
+                    );
+                }
+                Ok(GrassHeights { fingerprint, buffer, set })
+            })();
+            match result {
+                Ok(heights) => {
+                    self.grass_heights.insert(entity, heights);
+                }
+                Err(error) => log::error!("terrain grass heights: {error:#}"),
+            }
+        }
+    }
+
     fn free_texture(&mut self, gfx: &Gfx, mut t: Texture) {
         gfx.wait_idle();
         unsafe {
@@ -864,6 +1112,36 @@ impl Renderer {
         let att_index = self.ensure_attachments(gfx, target.format, target.extent)?;
         self.pipelines_for(gfx, target.format)?;
         self.prepare_material_pipelines(gfx, target.format);
+        self.prepare_terrain_grass_pipelines(gfx, world, target.format);
+        let resources = world.try_resource::<Resources>();
+        let list = draw::draw_list(world, view, |asset| resources.as_ref().and_then(|r| self.imported(r, asset)));
+        let (opaque, mut instances) = draw::batches(&list.opaque, true);
+        let (mut blended, blended_instances) = draw::batches(&list.blended, false);
+        let blended_offset = instances.len() as u32;
+        for batch in &mut blended {
+            batch.first_instance += blended_offset;
+        }
+        instances.extend(blended_instances);
+        let instance_buffer = if self.view_slot <= MAX_VIEWS_PER_FRAME && !instances.is_empty() {
+            let size = (instances.len() * std::mem::size_of::<DrawUniforms>()) as u64;
+            if self.instance_buffers[slot].as_ref().is_none_or(|buffer| buffer.size < size) {
+                if let Some(mut old) = self.instance_buffers[slot].take() {
+                    old.destroy(gfx);
+                }
+                self.instance_buffers[slot] = Some(Buffer::new(
+                    gfx,
+                    size.next_power_of_two(),
+                    vk::BufferUsageFlags::VERTEX_BUFFER,
+                    MemoryLocation::CpuToGpu,
+                    "draw instances",
+                )?);
+            }
+            let buffer = self.instance_buffers[slot].as_mut().unwrap();
+            buffer.write(0, &instances);
+            Some(buffer.buffer)
+        } else {
+            None
+        };
         let device = &gfx.device;
 
         let uniforms = draw::frame_uniforms(world, view);
@@ -968,8 +1246,6 @@ impl Renderer {
                 device.cmd_draw(cmd, 3, 1, 0, 0);
             }
 
-            let resources = world.try_resource::<Resources>();
-            let list = draw::draw_list(world, view, |asset| resources.as_ref().and_then(|r| self.imported(r, asset)));
             let bind_mesh = |m: &GpuMesh| {
                 device.cmd_bind_vertex_buffers(cmd, 0, &[m.vertices.buffer], &[0]);
                 device.cmd_bind_index_buffer(cmd, m.indices.buffer, 0, vk::IndexType::UINT32);
@@ -1007,22 +1283,115 @@ impl Renderer {
                     _ => None,
                 }
             };
-            let mut current = None;
-            let mut draw = |item: &draw::DrawItem| {
+            let instanced_pipeline = |item: &draw::DrawItem| {
+                if item.pass == Pass::Colored {
+                    return None;
+                }
+                if !view.wireframe {
+                    if let Some(material) = self.material_shaders.get(&item.fragment_shader) {
+                        if material.pipelines.get(&target.format).and_then(|p| p.as_ref()).is_some() {
+                            let (opaque, blended) = material.instanced_pipelines.get(&target.format)?.as_ref()?;
+                            return match item.pass {
+                                Pass::Opaque => Some(*opaque),
+                                Pass::Blended => Some(*blended),
+                                _ => None,
+                            };
+                        }
+                    }
+                }
+                Some(match item.pass {
+                    Pass::Opaque if view.wireframe => p.wire_instanced.unwrap_or(p.mesh_instanced),
+                    Pass::Opaque => p.mesh_instanced,
+                    Pass::Blended => p.mesh_blend_instanced,
+                    Pass::Sprite => p.sprite_instanced,
+                    Pass::Colored => return None,
+                })
+            };
+            let draw = |batch: &draw::DrawBatch, current: &mut Option<vk::Pipeline>| {
+                let item = &batch.item;
                 let Some(mesh) = mesh_for(&item.geometry) else { return };
+                if batch.instance_count > 1 {
+                    if let (Some(buffer), Some(pipeline)) = (instance_buffer, instanced_pipeline(item)) {
+                        if *current != Some(pipeline) {
+                            device.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, pipeline);
+                            *current = Some(pipeline);
+                        }
+                        bind_mesh(mesh);
+                        device.cmd_bind_vertex_buffers(cmd, 1, &[buffer], &[0]);
+                        bind_tex(self.texture(&item.texture));
+                        device.cmd_draw_indexed(
+                            cmd,
+                            item.count.unwrap_or(mesh.count),
+                            batch.instance_count,
+                            item.first,
+                            0,
+                            batch.first_instance,
+                        );
+                        return;
+                    }
+                }
                 let pipeline = material_pipeline(item).unwrap_or_else(|| pipeline_for(item.pass));
-                if current != Some(pipeline) {
+                if *current != Some(pipeline) {
                     device.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, pipeline);
-                    current = Some(pipeline);
+                    *current = Some(pipeline);
                 }
                 bind_mesh(mesh);
                 bind_tex(self.texture(&item.texture));
-                push(&item.uniforms);
-                device.cmd_draw_indexed(cmd, item.count.unwrap_or(mesh.count), 1, item.first, 0, 0);
+                let start = batch.first_instance as usize;
+                for uniforms in &instances[start..start + batch.instance_count as usize] {
+                    push(uniforms);
+                    device.cmd_draw_indexed(cmd, item.count.unwrap_or(mesh.count), 1, item.first, 0, 0);
+                }
             };
 
-            for item in &list.opaque {
-                draw(item);
+            let mut current = None;
+            for batch in &opaque {
+                draw(batch, &mut current);
+            }
+
+            if !view.wireframe {
+                if let Some(grass) = world.storage::<crate::TerrainGrass>() {
+                    for (controller, grass) in grass.iter() {
+                        if !kit_scene::is_active(world, controller) {
+                            continue;
+                        }
+                        let Some(terrain) = world.get::<Terrain>(grass.terrain) else { continue };
+                        let Some(transform) = world.get::<kit_scene::GlobalTransform>(grass.terrain).map(|g| g.0)
+                        else {
+                            continue;
+                        };
+                        let Some((columns, rows)) = crate::terrain_grass_grid(&terrain, transform, grass.spacing)
+                        else {
+                            continue;
+                        };
+                        let Some(heights) = self.grass_heights.get(&grass.terrain) else { continue };
+                        let Some(pipeline) = self
+                            .material_shaders
+                            .get(&grass.shader)
+                            .and_then(|material| material.terrain_grass_pipelines.get(&target.format))
+                            .and_then(|pipeline| *pipeline)
+                        else {
+                            continue;
+                        };
+                        device.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, pipeline);
+                        device.cmd_bind_descriptor_sets(
+                            cmd,
+                            vk::PipelineBindPoint::GRAPHICS,
+                            self.layout,
+                            3,
+                            &[heights.set],
+                            &[],
+                        );
+                        push(&DrawUniforms {
+                            model: transform.to_cols_array_2d(),
+                            color: [1.0; 4],
+                            extra: [columns as f32, rows as f32, terrain.size, terrain.resolution as f32],
+                            surface: [grass.length, 0.0, 0.0, 0.0],
+                            emission: [0.0; 4],
+                        });
+                        device.cmd_draw(cmd, 72, columns * rows, 0, 0);
+                    }
+                }
             }
 
             // Terrain.
@@ -1055,18 +1424,9 @@ impl Renderer {
             }
 
             // Sprites and translucent model parts, back to front.
-            let mut current = None;
-            for item in &list.blended {
-                let Some(mesh) = mesh_for(&item.geometry) else { continue };
-                let pipeline = material_pipeline(item).unwrap_or_else(|| pipeline_for(item.pass));
-                if current != Some(pipeline) {
-                    device.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, pipeline);
-                    current = Some(pipeline);
-                }
-                bind_mesh(mesh);
-                bind_tex(self.texture(&item.texture));
-                push(&item.uniforms);
-                device.cmd_draw_indexed(cmd, item.count.unwrap_or(mesh.count), 1, item.first, 0, 0);
+            current = None;
+            for batch in &blended {
+                draw(batch, &mut current);
             }
 
             device.cmd_end_rendering(cmd);
@@ -1090,6 +1450,10 @@ impl Renderer {
                     p.terrain_wire,
                     Some(p.mesh),
                     Some(p.mesh_blend),
+                    Some(p.mesh_instanced),
+                    Some(p.mesh_blend_instanced),
+                    p.wire_instanced,
+                    Some(p.sprite_instanced),
                     p.wire,
                     Some(p.sprite),
                     Some(p.grid),
@@ -1104,6 +1468,9 @@ impl Renderer {
             for (_, (_, mut m)) in self.terrains.drain() {
                 m.vertices.destroy(gfx);
                 m.indices.destroy(gfx);
+            }
+            for (_, mut heights) in self.grass_heights.drain() {
+                heights.buffer.destroy(gfx);
             }
             for (_, mut m, _) in self.deformed.drain().map(|(_, v)| v) {
                 m.vertices.destroy(gfx);
@@ -1132,11 +1499,15 @@ impl Renderer {
                 a.depth.destroy(gfx);
             }
             self.ubo.destroy(gfx);
+            for mut buffer in self.instance_buffers.drain(..).flatten() {
+                buffer.destroy(gfx);
+            }
             gfx.device.destroy_sampler(self.sampler, None);
             gfx.device.destroy_descriptor_pool(self.pool, None);
             gfx.device.destroy_pipeline_layout(self.layout, None);
             gfx.device.destroy_descriptor_set_layout(self.set0_layout, None);
             gfx.device.destroy_descriptor_set_layout(self.set1_layout, None);
+            gfx.device.destroy_descriptor_set_layout(self.grass_layout, None);
             self.shader.destroy(gfx);
         }
     }

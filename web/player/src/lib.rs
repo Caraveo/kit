@@ -746,6 +746,11 @@ mod tests {
     fn web_shader_uses_a_uniform_for_draw_data() {
         let s = web_shader();
         assert!(!s.contains("var<immediate>") && s.contains("@group(2) @binding(0) var<uniform> pc: Push;"));
+        assert!(s.contains("@group(3) @binding(0) var<storage, read> grass_heights:"));
+        let module = naga::front::wgsl::parse_str(&s).unwrap();
+        naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty())
+            .validate(&module)
+            .unwrap();
     }
 
     #[test]

@@ -134,6 +134,25 @@ pub fn create_pipeline(gfx: &Gfx, d: &PipelineDesc) -> Result<vk::Pipeline> {
 
 /// Build a pipeline with separate vertex and fragment modules.
 pub fn create_pipeline_with_fragment(gfx: &Gfx, d: &PipelineDesc, fragment: &ShaderModule) -> Result<vk::Pipeline> {
+    create_pipeline_inner(gfx, d, fragment, None)
+}
+
+/// Build a pipeline with an additional per-instance vertex buffer at binding 1.
+pub fn create_instanced_pipeline(
+    gfx: &Gfx,
+    d: &PipelineDesc,
+    fragment: &ShaderModule,
+    instance: &VertexLayout,
+) -> Result<vk::Pipeline> {
+    create_pipeline_inner(gfx, d, fragment, Some(instance))
+}
+
+fn create_pipeline_inner(
+    gfx: &Gfx,
+    d: &PipelineDesc,
+    fragment: &ShaderModule,
+    instance: Option<&VertexLayout>,
+) -> Result<vk::Pipeline> {
     let stages = [
         vk::PipelineShaderStageCreateInfo::default()
             .stage(vk::ShaderStageFlags::VERTEX)
@@ -144,7 +163,7 @@ pub fn create_pipeline_with_fragment(gfx: &Gfx, d: &PipelineDesc, fragment: &Sha
             .module(fragment.module)
             .name(d.fs_entry),
     ];
-    let (bindings, attributes): (Vec<_>, Vec<_>) = match &d.vertex {
+    let (mut bindings, mut attributes): (Vec<_>, Vec<_>) = match &d.vertex {
         Some(v) => (
             vec![
                 vk::VertexInputBindingDescription::default()
@@ -161,6 +180,17 @@ pub fn create_pipeline_with_fragment(gfx: &Gfx, d: &PipelineDesc, fragment: &Sha
         ),
         None => (Vec::new(), Vec::new()),
     };
+    if let Some(instance) = instance {
+        bindings.push(
+            vk::VertexInputBindingDescription::default()
+                .binding(1)
+                .stride(instance.stride)
+                .input_rate(vk::VertexInputRate::INSTANCE),
+        );
+        attributes.extend(instance.attributes.iter().map(|(loc, fmt, off)| {
+            vk::VertexInputAttributeDescription::default().location(*loc).binding(1).format(*fmt).offset(*off)
+        }));
+    }
     let vertex_input = vk::PipelineVertexInputStateCreateInfo::default()
         .vertex_binding_descriptions(&bindings)
         .vertex_attribute_descriptions(&attributes);

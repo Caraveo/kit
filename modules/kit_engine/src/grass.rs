@@ -156,12 +156,7 @@ fn populate_surface(
             settings.spacing as f32,
             (settings.rows * settings.columns * 3) as usize,
         )?,
-        Surface::Terrain { .. } => crate::grass_surface::terrain_placements(
-            &*world.get::<Terrain>(owner).context("no terrain")?,
-            matrix,
-            settings.spacing as f32,
-        )?,
-        Surface::Field => unreachable!(),
+        Surface::Terrain { .. } | Surface::Field => unreachable!(),
     };
     let fab = kit_gamesys::SceneFile::from_json(&resources.read_text(CLUMP)?)?;
     let roots: Vec<_> = fab.entities.iter().enumerate().filter(|(_, e)| e.parent.is_none()).collect();
@@ -231,7 +226,18 @@ fn update(world: &mut World) {
             Surface::Field => {
                 world.insert(controller, settings.script());
             }
-            Surface::Mesh { .. } | Surface::Terrain { .. } => {
+            Surface::Terrain { .. } => {
+                world.insert(
+                    controller,
+                    kit_render::TerrainGrass {
+                        terrain: owner,
+                        spacing: settings.spacing as f32,
+                        length: settings.length as f32,
+                        shader: SHADER.into(),
+                    },
+                );
+            }
+            Surface::Mesh { .. } => {
                 if let Err(error) = populate_surface(world, owner, controller, settings, &surface) {
                     world
                         .resource_mut::<Console>()
@@ -397,23 +403,19 @@ mod tests {
         app.world.insert(owner, Model { mesh: MeshKind::Cube, ..Default::default() });
         app.update(0.1);
         let controller = app.world.get::<Children>(owner).unwrap().0[0];
-        let clumps = app.world.get::<Children>(controller).unwrap().0.clone();
-        assert_eq!(clumps.len(), 64);
-        let positions: Vec<_> = clumps.iter().map(|e| app.world.get::<Transform>(*e).unwrap().translation).collect();
-        assert!(positions.iter().all(|p| (p.y - 2.0).abs() < 1e-5));
-        for axis in [0, 2] {
-            assert!(positions.iter().any(|p| p[axis] < -3.0));
-            assert!(positions.iter().any(|p| p[axis] > 3.0));
-        }
+        let grass = app.world.get::<kit_render::TerrainGrass>(controller).unwrap();
+        assert_eq!(grass.terrain, owner);
+        assert_eq!(grass.spacing, 1.0);
+        assert_eq!(grass.length, 1.0);
+        assert!(app.world.get::<Children>(controller).is_none());
+        drop(grass);
         app.world.get_mut::<Terrain>(owner).unwrap().heights.fill(3.0);
         app.world.get_mut::<ExtraData>(owner).unwrap().0.get_mut("grass").unwrap()["length"] = 2.0.into();
         app.update(0.1);
         assert!(!app.world.is_alive(controller));
         let replacement = app.world.get::<Children>(owner).unwrap().0[0];
-        let clump = app.world.get::<Children>(replacement).unwrap().0[0];
-        let transform = app.world.get::<Transform>(clump).unwrap();
-        assert!((transform.translation.y - 3.0).abs() < 1e-5);
-        assert!((transform.scale.y - 2.0).abs() < 1e-5);
+        let grass = app.world.get::<kit_render::TerrainGrass>(replacement).unwrap();
+        assert_eq!(grass.length, 2.0);
         assert!(app.world.resource::<Console>().lines().is_empty());
     }
 
@@ -423,7 +425,8 @@ mod tests {
         app.world.insert(owner, Terrain::default());
         app.update(0.1);
         let controller = app.world.get::<Children>(owner).unwrap().0[0];
-        assert_eq!(app.world.get::<Children>(controller).unwrap().0.len(), 4096);
+        assert!(app.world.get::<kit_render::TerrainGrass>(controller).is_some());
+        assert!(app.world.get::<Children>(controller).is_none());
         app.update(0.1);
         assert!(app.world.resource::<Console>().lines().is_empty());
         reset(&mut app.world);
@@ -432,7 +435,7 @@ mod tests {
 
     #[test]
     fn longer_grass_sways_more_on_each_surface() {
-        for surface in 0..3 {
+        for surface in 0..2 {
             let mut sway = Vec::new();
             for length in [1.0, 2.0] {
                 let (mut app, owner) = app(true);
@@ -440,9 +443,6 @@ mod tests {
                 match surface {
                     1 => {
                         app.world.insert(owner, Model { mesh: MeshKind::Cube, ..Default::default() });
-                    }
-                    2 => {
-                        app.world.insert(owner, Terrain::flat(2.0, 3));
                     }
                     _ => {}
                 }
