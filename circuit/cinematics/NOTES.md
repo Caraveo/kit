@@ -1,5 +1,9 @@
 # Cinematics release notes
 
+## 0.1.2
+
+- Repackaged for the Kit 0.1.2 release.
+
 ## 0.1.0
 
 Needs Kit 0.0.6 or newer (its players include the Cinematics runtime).

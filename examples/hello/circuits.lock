@@ -3,42 +3,42 @@ version = 1
 
 [[circuit]]
 id = "kit.cinematics"
-version = "0.1.0"
-sha256 = "040d2074becdd0b0d172013dec0ffcb980d96152f45dd8beef26a7e7f042167b"
+version = "0.1.2"
+sha256 = "24c7f806f666effeb43ea1c43174c70aff6956dafb96a0a6bfbd50fbac109aec"
 source = "local build of circuit/cinematics"
 enabled = true
 
 [[circuit]]
 id = "kit.mcp"
-version = "0.1.0"
-sha256 = "786c025ea1a401b25603337ef2d7d202b66521fb10cff9d91ab47ea8bac72613"
+version = "0.1.2"
+sha256 = "883406af5609577c56e9268784f4ec72aa9e4f0142d7eda30a30ae3878abe832"
 source = "local build of circuit/mcp"
 enabled = true
 
 [[circuit]]
 id = "kit.multiplayer"
-version = "0.1.1"
-sha256 = "aed30f936fabfb90230b3a78f0f75a1004af2353e2d5247b7b5d97fef384a742"
+version = "0.1.2"
+sha256 = "0a471a43ed1bfaa94ada14279ca2b843d0dcab65abaca003081751af3bf88b18"
 source = "local build of circuit/multiplayer"
 enabled = true
 
 [[circuit]]
 id = "kit.publish"
-version = "0.1.1"
-sha256 = "e5c47d5d86ec08aef5257d91c9290266656ac7f3f0acb888a7fb1b746dfa3c6a"
+version = "0.1.2"
+sha256 = "2cee7aef8c5f140c193b5f1f5e6bd25049e119a97a6ce0146f9b4a7ad5b9e515"
 source = "local build of circuit/publish"
 enabled = true
 
 [[circuit]]
 id = "kit.shader"
-version = "0.1.1"
-sha256 = "32cb89a4710c0b8cece9c66d9ae5f2629558305ebb47612c689d8ce61520c87d"
+version = "0.1.2"
+sha256 = "ba9ea1696b002eb896702d1bfd5ecbaa94d5eb6d2bb35f3c5dce0560a65b9f34"
 source = "local build of circuit/shaders"
 enabled = true
 
 [[circuit]]
 id = "kit_sky"
-version = "0.1.0"
-sha256 = "02a7723f682696085da996fc9c03cc6acfd53f861ea0050afeea6c154471b98e"
+version = "0.1.2"
+sha256 = "74f03efb8588f816daaf8625bde8ac270c12b4f3e4140919aeffab17d9f4a1d7"
 source = "local build of circuit/sky"
 enabled = true

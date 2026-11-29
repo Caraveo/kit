@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.1.2: Synchronized Kit and Circuit release
+
+- Synchronized the Kit engine and all six official Circuits at version 0.1.2.
+- Updated the Circuit registry release metadata and public website links.
+- Refreshed the Hello example lockfile and installed Circuit packages.
+
 ## v0.1.1: Circuit reliability and documentation
 
 - Repaired the example project's six installed Circuits and removed a stale session-local shader source.

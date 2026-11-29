@@ -6,7 +6,7 @@ name = "Publish"
 publisher = "kit"
 description = "Publish a Linux game to Kit Store for review and approval."
 tags = ["Pro"]
-version = "0.1.1"
+version = "0.1.2"
 channel = "alpha"
 license = "MIT"
 kit = ">=0.0.6"
