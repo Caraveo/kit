@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.1.1: Circuit reliability and documentation
+
+- Repaired the example project's six installed Circuits and removed a stale session-local shader source.
+- Updated the README with the Modules, Circuits, Hooks, x scripting, Diagrams, MCP, and platform architecture.
+
 ## v0.1.0: Windows build and launcher fixes
 
 - Fixed Windows DirectX 12 dependency resolution by aligning `gpu-allocator` with the Windows 0.62 bindings used by `wgpu`.
