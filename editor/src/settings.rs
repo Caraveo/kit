@@ -78,7 +78,7 @@ pub fn window(ctx: &egui::Context, ed: &mut Editor, win: &mut SettingsWindow) {
             Frame::new()
                 .fill(DIALOG_BG())
                 .stroke(Stroke::new(1.0, DIALOG_BORDER()))
-                .corner_radius(CornerRadius::same(15))
+                .corner_radius(CornerRadius::same(crate::theme::radius::DIALOG))
                 .inner_margin(Margin::same(18)),
         )
         .show(ctx, |ui| {

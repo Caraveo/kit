@@ -238,7 +238,7 @@ pub fn toolbar(ui: &mut Ui, ed: &mut Editor, st: &mut RiggState, rect: egui::Rec
             Frame::new()
                 .fill(DOCK_BG())
                 .stroke(Stroke::new(1.0, DOCK_BORDER()))
-                .corner_radius(CornerRadius::same(14))
+                .corner_radius(CornerRadius::same(crate::theme::radius::DIALOG))
                 .inner_margin(Margin::symmetric(10, 6))
                 .shadow(egui::Shadow { offset: [0, 4], blur: 16, spread: 0, color: Color32::from_black_alpha(90) })
                 .show(ui, |ui| {

@@ -581,7 +581,7 @@ fn mode_chips(ui: &mut Ui, rex: &mut RexPanel) {
             let r = Frame::new()
                 .fill(fill)
                 .stroke(stroke)
-                .corner_radius(CornerRadius::same(14))
+                .corner_radius(CornerRadius::same(crate::theme::radius::DIALOG))
                 .inner_margin(Margin { left: 4, right: 10, top: 2, bottom: 2 })
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
@@ -707,7 +707,7 @@ fn bubble(ui: &mut Ui, mine: bool, avatar: Option<&egui::TextureHandle>, add: im
         if let (false, Some(face)) = (mine, avatar) {
             Frame::new()
                 .fill(ACCENT().gamma_multiply(0.14))
-                .corner_radius(CornerRadius::same(18))
+                .corner_radius(CornerRadius::same(crate::theme::radius::DIALOG))
                 .inner_margin(Margin::same(2))
                 .show(ui, |ui| {
                     ui.add(egui::Image::new(face).fit_to_exact_size(vec2(32.0, 32.0)));

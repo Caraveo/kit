@@ -9,7 +9,7 @@ pub fn ghost(ui: &mut Ui, text: impl Into<String>) -> Response {
         Button::new(RichText::new(text.into()).color(TEXT()))
             .fill(egui::Color32::TRANSPARENT)
             .stroke(Stroke::NONE)
-            .corner_radius(CornerRadius::same(9)),
+            .corner_radius(CornerRadius::same(radius::CONTROL)),
     )
 }
 
@@ -20,19 +20,24 @@ pub fn ghost_kbd(ui: &mut Ui, text: &str, kbd: &str) -> Response {
     job.append(
         text,
         0.0,
-        egui::TextFormat { color: TEXT(), font_id: egui::FontId::proportional(13.0), ..Default::default() },
+        egui::TextFormat { color: TEXT(), font_id: egui::FontId::new(13.0, medium()), ..Default::default() },
     );
     job.append(
         kbd,
         8.0,
         egui::TextFormat {
             color: MUTED(),
-            font_id: egui::FontId::proportional(10.0),
+            font_id: egui::FontId::proportional(11.0),
             valign: egui::Align::Center,
             ..Default::default()
         },
     );
-    ui.add(Button::new(job).fill(egui::Color32::TRANSPARENT).stroke(Stroke::NONE).corner_radius(CornerRadius::same(9)))
+    ui.add(
+        Button::new(job)
+            .fill(egui::Color32::TRANSPARENT)
+            .stroke(Stroke::NONE)
+            .corner_radius(CornerRadius::same(radius::CONTROL)),
+    )
 }
 
 /// The lavender primary button ("Open model" in Dimension; Play in Kit).
@@ -41,7 +46,7 @@ pub fn primary(ui: &mut Ui, text: &str, kbd: Option<&str>) -> Response {
     job.append(
         text,
         0.0,
-        egui::TextFormat { color: ACCENT_TEXT(), font_id: egui::FontId::proportional(14.0), ..Default::default() },
+        egui::TextFormat { color: ACCENT_TEXT(), font_id: egui::FontId::new(13.0, medium()), ..Default::default() },
     );
     if let Some(k) = kbd {
         job.append(
@@ -50,7 +55,7 @@ pub fn primary(ui: &mut Ui, text: &str, kbd: Option<&str>) -> Response {
             egui::TextFormat {
                 color: ACCENT_TEXT().gamma_multiply(0.75),
                 background: egui::Color32::from_rgba_unmultiplied(0x29, 0x1c, 0x43, 0x22),
-                font_id: egui::FontId::proportional(10.0),
+                font_id: egui::FontId::proportional(11.0),
                 valign: egui::Align::Center,
                 ..Default::default()
             },
@@ -62,28 +67,29 @@ pub fn primary(ui: &mut Ui, text: &str, kbd: Option<&str>) -> Response {
         Button::new(job)
             .fill(if hovered { ACCENT_HOVER() } else { ACCENT() })
             .stroke(Stroke::NONE)
-            .corner_radius(CornerRadius::same(9))
-            .min_size(Vec2::new(0.0, 34.0)),
+            .corner_radius(CornerRadius::same(radius::CONTROL))
+            // Primary buttons: 36 px.
+            .min_size(Vec2::new(0.0, 36.0)),
     )
 }
 
 /// A dock toggle (Wireframe / Lighting / Grid ...).
 pub fn dock_toggle(ui: &mut Ui, icon: &str, label: &str, on: bool) -> Response {
-    let text =
-        RichText::new(format!("{icon}  {label}")).size(13.0).color(if on { PRESSED_TEXT() } else { DOCK_TEXT() });
+    // Active: the selected surface with accent text; inactive: plain.
+    let selected = if is_light() {
+        egui::Color32::from_rgb(0xea, 0xe4, 0xfa)
+    } else {
+        egui::Color32::from_rgb(0x39, 0x30, 0x4e)
+    };
+    let text = RichText::new(format!("{icon}  {label}"))
+        .font(egui::FontId::new(13.0, medium()))
+        .color(if on { PRESSED_TEXT() } else { DOCK_TEXT() });
     let button = Button::new(text)
-        .fill(if on {
-            egui::Color32::from_rgba_unmultiplied(0xb6, 0x9a, 0xf3, 0x2b)
-        } else {
-            egui::Color32::TRANSPARENT
-        })
-        .stroke(if on {
-            Stroke::new(1.0, egui::Color32::from_rgba_unmultiplied(0xbe, 0x9b, 0xff, 0x30))
-        } else {
-            Stroke::NONE
-        })
-        .corner_radius(CornerRadius::same(9))
-        .min_size(Vec2::new(0.0, 34.0));
+        .fill(if on { selected } else { egui::Color32::TRANSPARENT })
+        .stroke(Stroke::NONE)
+        .corner_radius(CornerRadius::same(radius::CONTROL))
+        // Standard button height: 32 px.
+        .min_size(Vec2::new(0.0, 32.0));
     ui.add(button)
 }
 
@@ -94,13 +100,20 @@ pub fn badge(ui: &mut Ui, text: &str) {
         .corner_radius(CornerRadius::same(4))
         .inner_margin(egui::Margin::symmetric(6, 2))
         .show(ui, |ui| {
-            ui.label(RichText::new(text).size(9.5).color(BADGE_TEXT()).strong());
+            ui.label(RichText::new(text).font(egui::FontId::new(10.5, semibold())).color(BADGE_TEXT()));
         });
 }
 
-/// Uppercase, letter-spaced section label like Dimension's "● VIEWPORT".
+/// A panel heading ("OBJECTS", "INSPECTOR"): Inter SemiBold, no added
+/// letter spacing.
 pub fn section_label(ui: &mut Ui, text: &str) {
-    ui.label(spaced(text, 10.0, LABEL()));
+    let mut job = egui::text::LayoutJob::default();
+    job.append(
+        text,
+        0.0,
+        egui::TextFormat { font_id: egui::FontId::new(11.5, semibold()), color: LABEL(), ..Default::default() },
+    );
+    ui.label(job);
 }
 
 pub fn spaced(text: &str, size: f32, color: egui::Color32) -> egui::text::LayoutJob {
@@ -111,7 +124,8 @@ pub fn spaced(text: &str, size: f32, color: egui::Color32) -> egui::text::Layout
         egui::TextFormat {
             font_id: egui::FontId::proportional(size),
             color,
-            extra_letter_spacing: size * 0.17,
+            // Font-defined spacing and kerning only (no artificial tracking).
+            extra_letter_spacing: 0.0,
             ..Default::default()
         },
     );
