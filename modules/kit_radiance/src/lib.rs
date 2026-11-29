@@ -587,7 +587,7 @@ impl AccelerationStructures {
                 );
             }
             let scratch_size = aligned_size(size.build_scratch_size, gfx.caps.ray_tracing_scratch_alignment);
-            let mut scratch = Buffer::new(
+            let mut scratch = Buffer::new_dedicated(
                 gfx,
                 scratch_size,
                 vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS,
@@ -741,7 +741,7 @@ impl AccelerationStructures {
             );
         }
         let scratch_size = aligned_size(size.build_scratch_size, gfx.caps.ray_tracing_scratch_alignment);
-        let mut scratch = Buffer::new(
+        let mut scratch = Buffer::new_dedicated(
             gfx,
             scratch_size,
             vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS,

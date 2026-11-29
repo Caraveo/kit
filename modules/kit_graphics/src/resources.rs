@@ -20,6 +20,31 @@ impl Buffer {
         location: MemoryLocation,
         name: &str,
     ) -> Result<Self> {
+        Self::new_with_scheme(gfx, size, usage, location, name, false)
+    }
+
+    /// Create a buffer with a dedicated Vulkan allocation.
+    ///
+    /// Dedicated allocations are useful for resources whose device address
+    /// must satisfy an alignment stricter than the buffer's memory requirements.
+    pub fn new_dedicated(
+        gfx: &Gfx,
+        size: u64,
+        usage: vk::BufferUsageFlags,
+        location: MemoryLocation,
+        name: &str,
+    ) -> Result<Self> {
+        Self::new_with_scheme(gfx, size, usage, location, name, true)
+    }
+
+    fn new_with_scheme(
+        gfx: &Gfx,
+        size: u64,
+        usage: vk::BufferUsageFlags,
+        location: MemoryLocation,
+        name: &str,
+        dedicated: bool,
+    ) -> Result<Self> {
         let size = size.max(4);
         let device = &gfx.device;
         let buffer = unsafe {
@@ -38,7 +63,11 @@ impl Buffer {
                 requirements,
                 location,
                 linear: true,
-                allocation_scheme: AllocationScheme::GpuAllocatorManaged,
+                allocation_scheme: if dedicated {
+                    AllocationScheme::DedicatedBuffer(buffer)
+                } else {
+                    AllocationScheme::GpuAllocatorManaged
+                },
             })
             .with_context(|| format!("allocating buffer {name}"))?;
         unsafe { device.bind_buffer_memory(buffer, allocation.memory(), allocation.offset())? };
