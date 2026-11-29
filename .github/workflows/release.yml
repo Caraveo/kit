@@ -22,8 +22,8 @@ jobs:
   build:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
-    # Windows packaging is optional: publish other platforms if Windows fails.
-    continue-on-error: ${{ startsWith(matrix.name, 'windows-') || startsWith(matrix.name, 'macos-') }}
+    # Platform packaging is optional: publish every artifact that succeeds.
+    continue-on-error: true
     strategy:
       fail-fast: false
       matrix:
