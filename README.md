@@ -73,6 +73,10 @@ Hooks represent Kit's architecture for connecting games to gaming platforms and 
 
 They establish a dedicated layer for platform-specific integrations, keeping platform requirements separate from foundational engine systems and project extensions.
 
+Each platform lives in its own folder under `hook/` (for example `hook/steam`), and the Hook Manager Circuit installs and manages them.
+
+[Explore Hooks](hook/)
+
 ---
 
 ## Create Your Game

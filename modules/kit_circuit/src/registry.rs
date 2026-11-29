@@ -291,7 +291,7 @@ impl Client {
 
     /// List platform Hooks through the same authenticated Circuit API.
     pub fn list_hooks(&self, q: &HookQuery) -> Result<HookPage, ApiError> {
-        let mut path = format!("/hooks?page={}&per_page=50", q.page.max(1));
+        let mut path = format!("/hook?page={}&per_page=50", q.page.max(1));
         if !q.search.trim().is_empty() {
             path.push_str(&format!("&q={}", encode(q.search.trim())));
         }
@@ -306,7 +306,7 @@ impl Client {
         struct R {
             hook: Hook,
         }
-        Ok(self.get_json::<R>(&format!("/hooks/{}", encode(id)))?.hook)
+        Ok(self.get_json::<R>(&format!("/hook/{}", encode(id)))?.hook)
     }
 
     pub fn hook_releases(&self, id: &str) -> Result<Vec<HookRelease>, ApiError> {
@@ -314,7 +314,7 @@ impl Client {
         struct R {
             releases: Vec<HookRelease>,
         }
-        Ok(self.get_json::<R>(&format!("/hooks/{}/versions", encode(id)))?.releases)
+        Ok(self.get_json::<R>(&format!("/hook/{}/versions", encode(id)))?.releases)
     }
 
     pub fn hook_manifest(&self, id: &str) -> Result<HookManifest, ApiError> {
@@ -322,16 +322,25 @@ impl Client {
         struct R {
             manifest: HookManifest,
         }
-        Ok(self.get_json::<R>(&format!("/hooks/{}/manifest", encode(id)))?.manifest)
+        Ok(self.get_json::<R>(&format!("/hook/{}/manifest", encode(id)))?.manifest)
+    }
+
+    /// The settings form of a Hook's latest release.
+    pub fn hook_schema(&self, id: &str) -> Result<Option<kit_hook_sdk::schema::ConfigSchema>, ApiError> {
+        #[derive(Deserialize)]
+        struct R {
+            schema: Option<kit_hook_sdk::schema::ConfigSchema>,
+        }
+        Ok(self.get_json::<R>(&format!("/hook/{}/schema", encode(id)))?.schema)
     }
 
     pub fn hook_download_url(&self, id: &str, version: &str) -> String {
-        format!("{}/hooks/{}/versions/{}/download", self.base, encode(id), encode(version))
+        format!("{}/hook/{}/versions/{}/download", self.base, encode(id), encode(version))
     }
 
     /// Download a Hook package (the caller verifies it before installing).
     pub fn download_hook(&self, id: &str, version: &str, progress: impl FnMut(u64, u64)) -> Result<Vec<u8>, ApiError> {
-        self.download_from(&format!("/hooks/{}/versions/{}/download?format=json", encode(id), encode(version)), progress)
+        self.download_from(&format!("/hook/{}/versions/{}/download?format=json", encode(id), encode(version)), progress)
     }
 
     fn send_json<T: for<'de> Deserialize<'de>>(
@@ -376,7 +385,7 @@ impl Client {
             job: RemoteJob,
         }
         let kit = crate::manifest::kit_version().to_string();
-        Ok(self.send_json::<R>("POST", "/hooks/jobs", &B { hook, project, stage, kit })?.job)
+        Ok(self.send_json::<R>("POST", "/hook/jobs", &B { hook, project, stage, kit })?.job)
     }
 
     /// Update a mirrored job; the answer says whether cancellation was requested.
@@ -385,7 +394,7 @@ impl Client {
         struct R {
             job: RemoteJob,
         }
-        Ok(self.send_json::<R>("PATCH", &format!("/hooks/jobs/{}", encode(id)), update)?.job)
+        Ok(self.send_json::<R>("PATCH", &format!("/hook/jobs/{}", encode(id)), update)?.job)
     }
 
     /// Append (already redacted) log lines to a mirrored job.
@@ -394,7 +403,7 @@ impl Client {
         struct B<'a> {
             lines: &'a [String],
         }
-        let _: serde_json::Value = self.send_json("POST", &format!("/hooks/jobs/{}/logs", encode(id)), &B { lines })?;
+        let _: serde_json::Value = self.send_json("POST", &format!("/hook/jobs/{}/logs", encode(id)), &B { lines })?;
         Ok(())
     }
 

@@ -23,11 +23,11 @@ kept as a distinct package type and are not loaded as engine Modules.
 Hook registry routes:
 
 ```
-GET /hooks
-GET /hooks/{platform}
-GET /hooks/{platform}/versions
-GET /hooks/{platform}/manifest
-GET /hooks/{platform}/versions/{version}/download
+GET /hook
+GET /hook/{platform}
+GET /hook/{platform}/versions
+GET /hook/{platform}/manifest
+GET /hook/{platform}/versions/{version}/download
 ```
 
 The editor client sends the existing REX bearer token to the registry for

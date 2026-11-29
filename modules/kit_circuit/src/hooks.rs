@@ -34,10 +34,10 @@ pub struct HookReleaseManifest {
     pub package: PackageInfo,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notes: Option<String>,
-    /// The Hook's settings form (its `config_schema` file), so the Circuit API
-    /// can describe and validate settings without unpacking the package.
+    /// The Hook's settings form (its `config_schema` file, parsed), so the
+    /// Circuit API can describe and validate settings without the package.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub config_schema: Option<String>,
+    pub config_schema: Option<kit_hook_sdk::schema::ConfigSchema>,
 }
 
 /// Written at install time; marks a Hook as managed by the Hook Manager.
@@ -156,7 +156,11 @@ pub fn release_manifest(
             key_id,
         },
         notes: std::fs::read_to_string(dir.join("NOTES.md")).ok(),
-        config_schema: manifest.config_schema.as_ref().and_then(|p| std::fs::read_to_string(dir.join(p)).ok()),
+        config_schema: manifest
+            .config_schema
+            .as_ref()
+            .and_then(|p| std::fs::read_to_string(dir.join(p)).ok())
+            .and_then(|text| kit_hook_sdk::schema::ConfigSchema::parse(&text).ok()),
     }
 }
 
@@ -384,7 +388,7 @@ mod tests {
         let (k, keys) = key();
         let rel = release_manifest(src.path(), &m, &a, Some(("kit-1", &k)));
         assert_eq!(rel.notes.as_deref(), Some("First.\n"));
-        assert!(rel.config_schema.as_deref().unwrap().contains("[[section]]"));
+        assert_eq!(rel.config_schema.as_ref().unwrap().sections[0].id, "app");
 
         let root = tempfile::tempdir().unwrap();
         let kit = Version::new(0, 1, 4);
