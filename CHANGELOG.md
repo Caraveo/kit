@@ -1,6 +1,6 @@
 # Changelog
 
-## v0.1.4: Hook Manager, enable/disable switches and Driftstone
+## v0.1.4: Hook Manager, Steam, a refined interface and Driftstone
 
 - Synchronized the Kit engine and all seven official Circuits at version 0.1.4; the Hook Manager Circuit (`kit.hook-manager`) joins the synchronized set.
 - Every object has an Enabled box (on by default) and every component a Disabled box (off by default) in the inspector, with right-click Enable/Disable in the hierarchy and on component titles. Both are saved with scenes (only when switched off, so existing scenes are unchanged), covered by undo, and honored by every system: rendering and picking, lights, cameras, audio, paths, post volumes, diagrams, scripts, colliders and physics, particles, fog, rigs, shadows, interfaces and Circuit components.
@@ -9,6 +9,13 @@
 - MCP is now only a Circuit: Kit's packages no longer include `kit-mcp`, and the editor runs the server only from a project's installed, enabled MCP Circuit, without errors when it isn't installed. The MCP check no longer reads the disk every frame.
 - Removed the Open example feature; Kit's packages no longer bundle the example project.
 - Fixed water sampling an unwritten ray-traced reflection image, which could drop its green channel (and made the shoreline render test fail).
+- Steam Hook (`hook/steam`), Kit's first installable platform Hook: a Steam export window with settings drawn from the Hook, readiness checks (App ID, depots, branch rules, SteamCMD sign-in, store artwork against Valve's published sizes, and everything that must be finished in Steamworks), SteamPipe build scripts, preview builds that upload nothing, and authorized uploads through your own SteamCMD that report success only with Steam's build ID. Kit never sees your Steam password.
+- Hook Manager: Project → Hook Manager is the one place to install, update and remove platform Hooks; the Circuit has no settings. The Circuit API serves Hooks under `/hook` (catalog, releases, settings schemas and validation, downloads, and mirrored export jobs), and Hooks are released from `hook/<id>/v*` tags.
+- Refined light and dark themes: Inter for the interface and JetBrains Mono for code (bundled, SIL OFL), new neutral palettes with the purple accent checked for contrast, a shared spacing and radius scale, 28–36 px controls, lighter shadows and no artificial letter spacing.
+- Shaders: the Circuit now ships its native shader graph editor for Windows, macOS and Linux, signed; the Shaders button appears only when the installed Circuit includes it, and opens it after you agree to run its native code. Circuit releases build native code for every platform, and `kit-circuit install` can install local native builds.
+- Circuits and Hooks are now signed by Kit's publisher key.
+- Project Check foundation (`kit_preflight`): projects that declare required Kit versions or Circuits are checked before they open; projects without requirements open as before.
+- Localization foundation (`kit_localization`): translation catalogs with stable message IDs for the editor and games.
 
 ## v0.1.3: Volumetric shadows and release fixes
 
