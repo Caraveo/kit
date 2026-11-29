@@ -328,35 +328,6 @@ fn user_projects_dir() -> PathBuf {
     if docs.is_dir() { docs.join("Kit Projects") } else { home.join("Kit Projects") }
 }
 
-/// The bundled example project, wherever this build keeps it.
-fn bundled_example() -> Option<PathBuf> {
-    let mut candidates = Vec::new();
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            candidates.push(dir.join("examples/hello"));
-            candidates.push(dir.join("../share/kit/examples/hello"));
-            candidates.push(dir.join("../Resources/examples/hello"));
-        }
-    }
-    candidates.push(Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/hello"));
-    candidates.into_iter().find(|p| p.join(kit::resource::PROJECT_FILE).is_file())
-}
-
-fn copy_dir(from: &Path, to: &Path) -> Result<()> {
-    std::fs::create_dir_all(to)?;
-    for entry in std::fs::read_dir(from)? {
-        let entry = entry?;
-        let p = entry.path();
-        let dest = to.join(entry.file_name());
-        if p.is_dir() {
-            copy_dir(&p, &dest)?;
-        } else {
-            std::fs::copy(&p, &dest)?;
-        }
-    }
-    Ok(())
-}
-
 /// The Kit logo for the window, taskbar and dock.
 fn app_icon() -> Option<winit::window::Icon> {
     let img = image::load_from_memory(include_bytes!("../../packaging/icons/kit-256.png")).ok()?.into_rgba8();
@@ -675,22 +646,6 @@ impl EditorApp {
                         }
                     }
                 }
-                Request::OpenExample => match bundled_example() {
-                    Some(src) => {
-                        // Work on a copy so the installed example stays pristine.
-                        let dest = user_projects_dir().join("Hello Kit");
-                        let result = if dest.join(kit::resource::PROJECT_FILE).is_file() {
-                            Ok(())
-                        } else {
-                            copy_dir(&src, &dest)
-                        };
-                        match result {
-                            Ok(()) => self.open(&dest),
-                            Err(e) => self.editor.report(Err(e.context("copying the example project"))),
-                        }
-                    }
-                    None => self.editor.notify("The example project was not found next to the editor."),
-                },
                 Request::ImportModels => {
                     let Some(project) = &self.editor.project else { continue };
                     let mut all: Vec<&str> = vec!["x", "kscene", "kdiagram", "xui"];
