@@ -2845,6 +2845,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "kit_hook_steam"
+version = "0.1.4"
+dependencies = [
+ "kit_hook_sdk",
+ "libc",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toml 0.9.12+spec-1.1.0",
+]
+
+[[package]]
 name = "kit_input"
 version = "0.1.4"
 dependencies = [

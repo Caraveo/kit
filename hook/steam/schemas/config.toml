@@ -1,0 +1,357 @@
+# Steam Hook settings form. Kit draws this natively in Export → Steam and
+# stores the values per project in hooks.settings.toml under [steam].
+# Nothing here is a credential: Steam sign-in stays inside SteamCMD.
+
+[[section]]
+id = "application"
+title = "Application"
+description = "Your existing Steam app. Create the app and its depots in Steamworks first."
+
+[[section.field]]
+id = "app_id"
+label = "Steam App ID"
+help = "The number in your app's Steamworks URL."
+required = true
+format = "digits"
+fulfilment = "local"
+url = "https://partner.steamgames.com/apps"
+
+[[section.field]]
+id = "name"
+label = "Application name"
+default_from = "project.title"
+max_length = 200
+
+[[section.field]]
+id = "developer"
+label = "Developer"
+help = "Shown on your store page; set it in Steamworks too."
+fulfilment = "manual"
+url = "https://partner.steamgames.com/apps"
+
+[[section.field]]
+id = "publisher"
+label = "Publisher"
+fulfilment = "manual"
+url = "https://partner.steamgames.com/apps"
+
+[[section.field]]
+id = "version"
+label = "Game version"
+default_from = "project.version"
+max_length = 40
+
+[[section.field]]
+id = "description"
+label = "Build description"
+help = "Shown only in Steamworks → Builds, to tell builds apart."
+max_length = 200
+
+[[section.field]]
+id = "languages"
+label = "Supported languages"
+type = "multi-choice"
+fulfilment = "manual"
+url = "https://partner.steamgames.com/doc/store/localization/languages"
+options = [
+  { value = "english", label = "English" }, { value = "french", label = "French" },
+  { value = "german", label = "German" }, { value = "spanish", label = "Spanish (Spain)" },
+  { value = "latam", label = "Spanish (Latin America)" }, { value = "italian", label = "Italian" },
+  { value = "portuguese", label = "Portuguese" }, { value = "brazilian", label = "Portuguese (Brazil)" },
+  { value = "russian", label = "Russian" }, { value = "polish", label = "Polish" },
+  { value = "japanese", label = "Japanese" }, { value = "koreana", label = "Korean" },
+  { value = "schinese", label = "Chinese (Simplified)" }, { value = "tchinese", label = "Chinese (Traditional)" },
+  { value = "turkish", label = "Turkish" }, { value = "ukrainian", label = "Ukrainian" },
+]
+
+[[section.field]]
+id = "branch"
+label = "Beta branch to set live (optional)"
+help = "Leave empty to upload without changing any branch. The default (public) branch can only be set live in Steamworks."
+placeholder = "e.g. testing"
+format = "id"
+max_length = 64
+url = "https://partner.steamgames.com/doc/store/application/branches"
+
+[[section.field]]
+id = "set_live"
+label = "Set that branch live after each upload"
+type = "bool"
+help = "Off by default. Only a beta branch can be set live from an upload; you still authorize every upload."
+url = "https://partner.steamgames.com/doc/store/application/branches"
+
+[[section.field]]
+id = "account"
+label = "Steam build account name"
+help = "The Steamworks account that uploads builds (a name, never a password). Sign in once with Sign in…; SteamCMD keeps the login."
+format = "id"
+max_length = 64
+url = "https://partner.steamgames.com/doc/sdk/uploading#Building_on_a_build_machine"
+
+[[section]]
+id = "platforms"
+title = "Platforms"
+description = "Kit builds each platform, then the Steam Hook packages those builds into depots."
+
+[[section.field]]
+id = "targets"
+label = "Build for"
+type = "multi-choice"
+required = true
+default = ["windows", "linux"]
+options = [
+  { value = "windows", label = "Windows x64" },
+  { value = "linux", label = "Linux x64 (also runs on Steam Deck)" },
+  { value = "mac", label = "macOS" },
+]
+
+[[section.field]]
+id = "windows_depot"
+label = "Windows depot ID"
+format = "digits"
+url = "https://partner.steamgames.com/doc/store/application/depots"
+
+[[section.field]]
+id = "linux_depot"
+label = "Linux depot ID"
+format = "digits"
+url = "https://partner.steamgames.com/doc/store/application/depots"
+
+[[section.field]]
+id = "mac_depot"
+label = "macOS depot ID"
+format = "digits"
+url = "https://partner.steamgames.com/doc/store/application/depots"
+
+[[section.field]]
+id = "deck_controller"
+label = "Plays fully with a controller (for Steam Deck)"
+type = "bool"
+url = "https://partner.steamgames.com/doc/steamdeck/compat"
+
+[[section]]
+id = "build"
+title = "Build"
+
+[[section.field]]
+id = "launch_args"
+label = "Launch arguments"
+help = "Enter these in Steamworks → Installation → General with the executable shown in readiness."
+fulfilment = "manual"
+url = "https://partner.steamgames.com/doc/sdk/uploading#Launch_Options"
+
+[[section.field]]
+id = "exclude"
+label = "Exclude files"
+type = "list"
+help = "Wildcard patterns kept out of every depot, one per line."
+default = ["*.pdb", "*.log", ".DS_Store"]
+
+[[section.field]]
+id = "redistributables"
+label = "Required redistributables"
+type = "list"
+help = "Steamworks common redistributables your game needs (Kit games need none by default)."
+fulfilment = "manual"
+url = "https://partner.steamgames.com/doc/sdk/uploading/redistributables"
+
+[[section.field]]
+id = "steamcmd"
+label = "SteamCMD program (optional)"
+help = "Leave empty to find steamcmd on this computer. Get it from the Steamworks SDK (tools/ContentBuilder) or Valve's SteamCMD download."
+placeholder = "steamcmd"
+url = "https://developer.valvesoftware.com/wiki/SteamCMD"
+
+[[section]]
+id = "steamworks"
+title = "Steamworks features"
+description = "Optional. Turning a feature on records that your game uses it so readiness can list what to configure in Steamworks. Kit's in-game Steamworks API arrives in a later release; games run without Steam either way."
+
+[[section.field]]
+id = "achievements"
+label = "Achievements"
+type = "bool"
+url = "https://partner.steamgames.com/doc/features/achievements"
+
+[[section.field]]
+id = "stats"
+label = "Stats"
+type = "bool"
+url = "https://partner.steamgames.com/doc/features/achievements"
+
+[[section.field]]
+id = "cloud"
+label = "Steam Cloud"
+type = "bool"
+url = "https://partner.steamgames.com/doc/features/cloud"
+
+[[section.field]]
+id = "input"
+label = "Steam Input"
+type = "bool"
+url = "https://partner.steamgames.com/doc/features/steam_controller"
+
+[[section.field]]
+id = "overlay"
+label = "Steam Overlay"
+type = "bool"
+url = "https://partner.steamgames.com/doc/features/overlay"
+
+[[section.field]]
+id = "friends"
+label = "Friends"
+type = "bool"
+url = "https://partner.steamgames.com/doc/features/friends"
+
+[[section.field]]
+id = "rich_presence"
+label = "Rich Presence"
+type = "bool"
+url = "https://partner.steamgames.com/doc/features/enhancedrichpresence"
+
+[[section.field]]
+id = "matchmaking"
+label = "Matchmaking and Lobbies"
+type = "bool"
+url = "https://partner.steamgames.com/doc/features/multiplayer/matchmaking"
+
+[[section.field]]
+id = "networking"
+label = "Steam Networking"
+type = "bool"
+url = "https://partner.steamgames.com/doc/features/multiplayer/networking"
+
+[[section.field]]
+id = "workshop"
+label = "Workshop"
+type = "bool"
+url = "https://partner.steamgames.com/doc/features/workshop"
+
+[[section.field]]
+id = "dlc"
+label = "Downloadable content"
+type = "bool"
+url = "https://partner.steamgames.com/doc/store/application/dlc"
+
+[[section.field]]
+id = "auth"
+label = "Steam player authentication"
+type = "bool"
+url = "https://partner.steamgames.com/doc/features/auth"
+
+[[section]]
+id = "store"
+title = "Store presence"
+description = "Kit checks these locally. You upload and submit them in Steamworks; Kit never reports them as submitted."
+
+[[section.field]]
+id = "short_description"
+label = "Short description"
+type = "multiline"
+max_length = 300
+fulfilment = "manual"
+url = "https://partner.steamgames.com/doc/store/editing"
+
+[[section.field]]
+id = "about"
+label = "About this game"
+type = "multiline"
+fulfilment = "manual"
+url = "https://partner.steamgames.com/doc/store/editing"
+
+[[section.field]]
+id = "genres"
+label = "Genres"
+type = "list"
+fulfilment = "manual"
+url = "https://partner.steamgames.com/doc/store/editing"
+
+[[section.field]]
+id = "tags"
+label = "Tags"
+type = "list"
+fulfilment = "manual"
+url = "https://partner.steamgames.com/doc/store/tags"
+
+[[section.field]]
+id = "screenshots"
+label = "Screenshots folder"
+type = "path"
+help = "At least 5 images, 1920×1080 or larger, 16:9."
+fulfilment = "manual"
+url = "https://partner.steamgames.com/doc/store/assets/standard"
+
+[[section.field]]
+id = "header_capsule"
+label = "Header capsule (920×430)"
+type = "path"
+fulfilment = "manual"
+url = "https://partner.steamgames.com/doc/store/assets/standard"
+
+[[section.field]]
+id = "small_capsule"
+label = "Small capsule (462×174)"
+type = "path"
+fulfilment = "manual"
+url = "https://partner.steamgames.com/doc/store/assets/standard"
+
+[[section.field]]
+id = "main_capsule"
+label = "Main capsule (1232×706)"
+type = "path"
+fulfilment = "manual"
+url = "https://partner.steamgames.com/doc/store/assets/standard"
+
+[[section.field]]
+id = "vertical_capsule"
+label = "Vertical capsule (748×896)"
+type = "path"
+fulfilment = "manual"
+url = "https://partner.steamgames.com/doc/store/assets/standard"
+
+[[section.field]]
+id = "library_capsule"
+label = "Library capsule (600×900)"
+type = "path"
+fulfilment = "manual"
+url = "https://partner.steamgames.com/doc/store/assets/libraryassets"
+
+[[section.field]]
+id = "library_header"
+label = "Library header (920×430)"
+type = "path"
+fulfilment = "manual"
+url = "https://partner.steamgames.com/doc/store/assets/libraryassets"
+
+[[section.field]]
+id = "library_hero"
+label = "Library hero (3840×1240)"
+type = "path"
+fulfilment = "manual"
+url = "https://partner.steamgames.com/doc/store/assets/libraryassets"
+
+[[section.field]]
+id = "library_logo"
+label = "Library logo (PNG, 1280 wide or 720 tall)"
+type = "path"
+fulfilment = "manual"
+url = "https://partner.steamgames.com/doc/store/assets/libraryassets"
+
+[[section.field]]
+id = "trailer"
+label = "Trailer file (optional)"
+type = "path"
+fulfilment = "manual"
+url = "https://partner.steamgames.com/doc/store/trailer"
+
+[[section.field]]
+id = "controller_support"
+label = "Controller support"
+type = "choice"
+fulfilment = "manual"
+options = [
+  { value = "none", label = "None" },
+  { value = "partial", label = "Partial" },
+  { value = "full", label = "Full" },
+]
+url = "https://partner.steamgames.com/doc/store/editing"

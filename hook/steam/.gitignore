@@ -1,0 +1,2 @@
+# Exporter programs are built into bin/<target>/ when packaging the Hook.
+/bin/

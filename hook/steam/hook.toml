@@ -1,4 +1,9 @@
-# Kit export hook: Steam. See hook/README.md.
+# Kit platform Hook: Steam. See hook/README.md and hook/steam/README.md.
+#
+# Without this Hook installed, the Export card shows "Request access". Once
+# the Hook Manager installs it, Steam exports are configured, checked,
+# packaged for SteamPipe and uploaded through the developer's own SteamCMD.
+# Steamworks credentials and SDK files are never bundled or stored by Kit.
 id = "steam"
 name = "Steam"
 icon = "♨"
@@ -13,13 +18,25 @@ requirements = [
   "SteamPipe (Steamworks SDK) to upload builds",
 ]
 
-# Declarative Hook capabilities. Steamworks credentials and SDK binaries are
-# supplied by the developer; Kit never bundles or invents them.
 schema = 1
 version = "0.1.4"
-kit = ">=0.1.3, <0.2.0"
+kit = ">=0.1.4, <0.2.0"
+hook_manager = ">=0.1.4"
+category = "game-platforms"
 platforms = ["windows", "linux", "macos"]
-permissions = ["project.read", "network.client"]
+architectures = ["x86_64", "aarch64"]
+permissions = [
+  { id = "project.read", reason = "Reads your project's title and the store artwork you point it to" },
+  { id = "process.spawn", reason = "Runs your own SteamCMD to preview and upload builds" },
+  { id = "network.client", reason = "SteamCMD connects to Steam when you preview or upload" },
+  { id = "credentials.platform", reason = "Uses SteamCMD's own saved sign-in; Kit never sees your password" },
+]
+config_schema = "schemas/config.toml"
+
+[[optional_dependencies]]
+id = "steamcmd"
+description = "SteamCMD (in the Steamworks SDK's tools/ContentBuilder, or Valve's SteamCMD download)"
+url = "https://partner.steamgames.com/doc/sdk/uploading"
 
 [capabilities.authentication]
 rex = true
@@ -30,31 +47,28 @@ publishing = true
 targets = ["steam"]
 formats = ["steampipe"]
 
-[capabilities.runtime]
-services = ["authentication", "ownership", "achievements", "leaderboards", "cloud", "input", "overlay", "rich-presence"]
-
 [[capabilities.publishing.actions]]
 id = "prepare-store"
 mode = "local-preparation"
-description = "Prepare editable Steam store metadata and assets for developer review."
+description = "Check your store text and artwork against Steam's published requirements."
 
 [[capabilities.publishing.actions]]
 id = "validate-build"
 mode = "official-command"
-description = "Validate a SteamPipe build using the developer-provided Steamworks tools."
+description = "Preview a SteamPipe build with your SteamCMD (nothing is uploaded)."
 
 [[capabilities.publishing.actions]]
 id = "upload-build"
 mode = "official-command"
-description = "Upload an approved build through the developer-provided SteamPipe tooling."
+description = "Upload an authorized build with your SteamCMD."
 
 [[capabilities.publishing.actions]]
 id = "release"
 mode = "guided-action"
-description = "Complete release and review actions in the official Steamworks site."
+description = "Store submission, review and release in Steamworks."
 
-# A licensed hook adds its exporter here (installed next to the editor in
-# hook/steam/, not in this repository):
-# [export]
-# command = "export"   # program in this folder
-# args = ["--project", "{project}", "--out", "{out}", "--title", "{title}", "--build-id", "{build_id}"]
+[export]
+command = "bin/{target}/kit-hook-steam"
+protocol = 1
+builds = ["windows", "linux", "mac"]
+builds_setting = "platforms.targets"

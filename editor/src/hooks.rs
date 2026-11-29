@@ -307,7 +307,7 @@ mod tests {
     fn steam_declares_capabilities_without_an_exporter() {
         let steam = parse(include_str!("../../hook/steam/hook.toml"), None).unwrap();
         assert_eq!(steam.version, Some("0.1.4"));
-        assert_eq!(steam.kit, Some(">=0.1.3, <0.2.0"));
+        assert_eq!(steam.kit, Some(">=0.1.4, <0.2.0"));
         assert_eq!(steam.capabilities.export_targets, ["steam"]);
         assert!(steam.capabilities.rex_authentication);
         assert!(steam.capabilities.platform_identity);
@@ -332,6 +332,33 @@ mod tests {
         assert!(matches!(steam.access, Access::Request));
         assert_eq!(steam.export.unwrap().command, "export");
         assert!(crate::export::availability(&steam, &dir).can_export());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_real_steam_hook_loads_as_a_staged_hook_once_installed() {
+        let dir = std::env::temp_dir().join(format!("kit_real_steam_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let steam = dir.join("steam");
+        let target = kit_hook_sdk::host_target();
+        std::fs::create_dir_all(steam.join("bin").join(&target)).unwrap();
+        std::fs::create_dir_all(steam.join("schemas")).unwrap();
+        std::fs::write(steam.join("hook.toml"), include_str!("../../hook/steam/hook.toml")).unwrap();
+        std::fs::write(steam.join("schemas/config.toml"), include_str!("../../hook/steam/schemas/config.toml")).unwrap();
+        let exe = if cfg!(windows) { "kit-hook-steam.exe" } else { "kit-hook-steam" };
+        std::fs::write(steam.join("bin").join(&target).join(exe), b"x").unwrap();
+
+        // Built in (no folder): still a Request access card.
+        assert!(load(&[]).into_iter().find(|h| h.id == "steam").unwrap().export.is_none());
+        // Installed: a staged exporter with Kit builds and a settings form.
+        let installed = load(&[dir.clone()]).into_iter().find(|h| h.id == "steam").unwrap();
+        let ext = installed.export.expect("installed Steam has an exporter");
+        assert_eq!(ext.protocol, 1);
+        assert_eq!(ext.builds, ["windows", "linux", "mac"]);
+        assert_eq!(ext.builds_setting, "platforms.targets");
+        assert!(ext.dir.join(&ext.command).is_file(), "{} resolves for this computer", ext.command);
+        let schema = crate::hook_host::load_schema(ext).expect("schema parses");
+        assert!(schema.field("application.app_id").is_some());
         let _ = std::fs::remove_dir_all(dir);
     }
 }
