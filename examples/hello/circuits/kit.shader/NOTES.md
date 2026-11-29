@@ -1,4 +1,5 @@
-# Shaders 0.1.0
+# Shaders 0.1.1
 
-Not released. The early graph editor can be opened through KIT's native
-Circuit host. Cross-platform release libraries are not available yet.
+This platform-independent release contains the Water and Grass components,
+their assets, scripts, and shader compiler resources. The optional native graph
+editor is not included until signed platform libraries are available.

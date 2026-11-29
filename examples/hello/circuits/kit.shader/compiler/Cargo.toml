@@ -1,0 +1,18 @@
+[package]
+name = "kit_shaders_compiler"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license = "MIT"
+description = "Shader graph compilation for the Shaders Circuit."
+
+[dependencies]
+anyhow.workspace = true
+kit_graphics.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tempfile = "3"
+
+[[bin]]
+name = "kit-shaders"
+path = "src/main.rs"
