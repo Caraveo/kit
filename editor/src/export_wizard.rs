@@ -258,7 +258,7 @@ pub fn window(ctx: &egui::Context, ed: &mut Editor, wiz: &mut ExportWizard) -> W
                     });
                     ui.label(
                         RichText::new(format!(
-                            "Already approved? Install the {} hook from the platform's developer portal into hooks/{}/ next to Kit, and this card turns Ready.",
+                            "Already approved? Install the {} hook from the platform's developer portal into hook/{}/ next to Kit, and this card turns Ready.",
                             platform.name, platform.id
                         ))
                         .size(11.0)

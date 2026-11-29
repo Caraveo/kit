@@ -9,7 +9,9 @@
 //! - [`install`]: atomic project installs with rollback.
 //! - [`lock`]: the project lockfile.
 //! - [`registry`]: the Circuit API client (discovery, releases, downloads).
+//! - [`hooks`]: platform Hook packages and per-user installs (Hook Manager).
 
+pub mod hooks;
 pub mod install;
 pub mod lock;
 pub mod manifest;

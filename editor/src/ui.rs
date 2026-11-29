@@ -23,7 +23,6 @@ pub enum Request {
     BrowseNewProject,
     CreateProject(PathBuf, crate::templates::NewProject),
     OpenProject,
-    OpenExample,
     ImportModels,
     OpenPath(PathBuf),
     /// Choose the Export wizard's output folder.
@@ -1372,10 +1371,6 @@ fn header(ui: &mut Ui, ed: &mut Editor, st: &mut UiState) {
                 }
                 if ui.button("Open project…").clicked() {
                     st.requests.push(Request::OpenProject);
-                    ui.close();
-                }
-                if ui.button("Open example").clicked() {
-                    st.requests.push(Request::OpenExample);
                     ui.close();
                 }
                 ui.separator();
@@ -5708,9 +5703,6 @@ fn welcome(ctx: &egui::Context, ed: &mut Editor, st: &mut UiState) {
                 }
                 if ghost(ui, "Open project…").clicked() {
                     st.requests.push(Request::OpenProject);
-                }
-                if ghost(ui, "Open example").clicked() {
-                    st.requests.push(Request::OpenExample);
                 }
             });
             if !st.recent.is_empty() {

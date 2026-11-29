@@ -25,14 +25,12 @@ packaging/ffmpeg/build.sh "$FFMPEG_TARGET" "$FFMPEG_DIR"
 DIST=dist
 APP="$DIST/Kit.app"
 rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/examples" "$APP/Contents/Frameworks"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Frameworks"
 install -m755 "$BIN_DIR/kit-editor" "$BIN_DIR/kit-player" "$BIN_DIR/kit-mcp" "$APP/Contents/MacOS/"
 install -m755 "$FFMPEG_DIR/ffmpeg" "$APP/Contents/MacOS/ffmpeg"
 mkdir -p "$APP/Contents/Resources/ffmpeg"
 install -m644 "$FFMPEG_DIR"/*.tar.xz "$FFMPEG_DIR/COPYING.LGPLv2.1" "$FFMPEG_DIR/LICENSE.md" "$FFMPEG_DIR/build.sh" "$APP/Contents/Resources/ffmpeg/"
 cp "$MOLTENVK" "$APP/Contents/Frameworks/libMoltenVK.dylib"
-cp -r examples/hello "$APP/Contents/Resources/examples/"
-rm -rf "$APP"/Contents/Resources/examples/*/export   # games exported from the example
 mkdir -p "$APP/Contents/Resources/players/web"
 cp target/wasm32-unknown-unknown/release/kit_web.wasm "$APP/Contents/Resources/players/web/"
 # Players for other systems built alongside (dist/players/<os>/).

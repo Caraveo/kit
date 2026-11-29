@@ -15,15 +15,13 @@ packaging/ffmpeg/build.sh "$FFMPEG_TARGET" "$FFMPEG_DIR"
 DIST=dist
 STAGE="$DIST/$NAME"
 rm -rf "$STAGE" "$DIST/$NAME.zip"
-mkdir -p "$STAGE/examples" "$STAGE/players/web"
+mkdir -p "$STAGE/players/web"
 cp "$BIN_DIR/kit-editor.exe" "$BIN_DIR/kit-player.exe" "$BIN_DIR/kit-mcp.exe" "$STAGE/"
 mkdir -p "$STAGE/ffmpeg"
 cp -R "$FFMPEG_DIR/." "$STAGE/ffmpeg/"
 cp target/wasm32-unknown-unknown/release/kit_web.wasm "$STAGE/players/web/"
 # Players for other systems built alongside (dist/players/<os>/).
 [ -d "$DIST/players" ] && cp -r "$DIST/players/." "$STAGE/players/"
-cp -r examples/hello "$STAGE/examples/"
-rm -rf "$STAGE"/examples/*/export   # games exported from the example
 cp README.md "$STAGE/"
 cp LICENSE BRANDING.md "$STAGE/"
 (cd "$DIST" && zip -qr "$NAME.zip" "$NAME")

@@ -28,14 +28,11 @@ foreach ($file in 'ffmpeg.exe', 'COPYING.LGPLv2.1', 'LICENSE.md', 'build.sh', 'f
 
 
 Remove-Item -Recurse -Force $stage -ErrorAction SilentlyContinue
-New-Item -ItemType Directory -Force "$stage/examples" | Out-Null
 Copy-Item "$binDir/kit-editor.exe", "$binDir/kit-player.exe", "$binDir/kit-mcp.exe" $stage
 Copy-Item -Recurse $ffmpegDir "$stage/ffmpeg"
 New-Item -ItemType Directory -Force "$stage/players/web" | Out-Null
 Copy-Item target/wasm32-unknown-unknown/release/kit_web.wasm "$stage/players/web/"
 if (Test-Path dist/players) { Copy-Item -Recurse -Force dist/players/* "$stage/players/" }
-Copy-Item -Recurse examples/hello "$stage/examples/"
-Remove-Item -Recurse -Force "$stage/examples/hello/export" -ErrorAction SilentlyContinue
 Copy-Item README.md $stage
 Copy-Item LICENSE, BRANDING.md $stage
 Compress-Archive -Path $stage -DestinationPath "dist/$name.zip" -Force
