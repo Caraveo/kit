@@ -82,7 +82,8 @@ A hook installed next to the editor replaces the built-in one with the same `id`
 
 - `hooks/<id>/` beside the `kit-editor` program;
 - `Kit.app/Contents/Resources/hooks/<id>/` on macOS;
-- `/usr/share/kit/hooks/<id>/` for Linux packages.
+- `/usr/share/kit/hooks/<id>/` for Linux packages;
+- the per-user Kit settings folder's `hooks/<id>/` for Hook Manager installs.
 
 This is how a **Request access** platform becomes exportable. Once you're approved, the platform's licensed Kit hook goes into, for example, `hooks/switch/`. Its manifest has an `[export]` section, so the card turns **Ready**. When you export, Kit runs the command with:
 
@@ -94,6 +95,6 @@ This is how a **Request access** platform becomes exportable. Once you're approv
 | `{build_id}` | the editor's build ID (a hook's player must match it) |
 | `{kit_dir}` | the folder containing the editor |
 
-The command must exit with status 0 and leave the game in `{out}`. Its last line of output, or of its errors if it fails, is shown to the user.
+The command must exit with status 0 and leave the game in `{out}`. Its last line of output, or of its errors if it fails, is shown to the user. Refreshing the Export wizard reloads installed hooks, so a newly installed Steam hook is available without restarting Kit.
 
-Kit never runs hooks from inside a project folder. Only hooks installed next to the editor run, so opening a project from someone else can't run code on your computer.
+Kit never runs hooks from inside a project folder. Hooks are installed beside Kit, in its package resources, or in the per-user Kit settings folder, so opening a project from someone else can't run code on your computer.

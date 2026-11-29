@@ -1113,7 +1113,11 @@ fn shortcuts(ctx: &egui::Context, ed: &mut Editor, st: &mut UiState) {
         }
     }
     if play {
-        if ed.playing { ed.stop() } else { ed.play() }
+        if ed.playing {
+            ed.stop()
+        } else {
+            ed.play()
+        }
     }
     if help {
         st.help = !st.help;
@@ -1141,7 +1145,11 @@ fn shortcuts(ctx: &egui::Context, ed: &mut Editor, st: &mut UiState) {
     }
     if undo || redo {
         if in_diagram {
-            if redo { st.diagram.redo(ed) } else { st.diagram.undo(ed) }
+            if redo {
+                st.diagram.redo(ed)
+            } else {
+                st.diagram.undo(ed)
+            }
         } else if let Some(interface) = st.interface.as_mut() {
             interface.history(redo);
         } else if redo {
@@ -1302,7 +1310,11 @@ fn header(ui: &mut Ui, ed: &mut Editor, st: &mut UiState) {
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             let play_label = if ed.playing { "■  Stop" } else { "▶  Play" };
             if primary(ui, play_label, Some(&ed.controls.label(Shortcut::Play))).clicked() {
-                if ed.playing { ed.stop() } else { ed.play() }
+                if ed.playing {
+                    ed.stop()
+                } else {
+                    ed.play()
+                }
             }
             if ed.project.is_some() && crate::circuit_ui::networked() {
                 if ghost(ui, "👥 +1 player")
@@ -3535,7 +3547,6 @@ fn components(
                 if *w.get::<kit::gamesys::ParticleEmitter>(e).unwrap() != p {
                     *w.get_mut::<kit::gamesys::ParticleEmitter>(e).unwrap() = p;
                 }
-
             });
             if restart {
                 w.remove::<kit::particles::ParticleState>(e);
@@ -3702,13 +3713,8 @@ fn components(
                     .on_hover_text("Shadow global fog and Fog Emitter clouds from this light");
                 ui.horizontal(|ui| {
                     ui.label("Shadow bias");
-                    ui.add(
-                        egui::DragValue::new(&mut l.shadow_bias)
-                            .range(0.001..=0.5)
-                            .speed(0.001)
-                            .fixed_decimals(3),
-                    )
-                    .on_hover_text("Offsets the visibility ray origin to prevent surface acne");
+                    ui.add(egui::DragValue::new(&mut l.shadow_bias).range(0.001..=0.5).speed(0.001).fixed_decimals(3))
+                        .on_hover_text("Offsets the visibility ray origin to prevent surface acne");
                 });
                 ui.horizontal(|ui| {
                     ui.label("Shadow strength");
@@ -3824,11 +3830,7 @@ fn layer_bits(ui: &mut Ui, id: &str, bits: &mut u32) {
             for bit in 0..16 {
                 let on = *bits & (1 << bit) != 0;
                 let text = RichText::new(format!("{}", bit + 1)).size(10.5);
-                if ui
-                    .selectable_label(on, text)
-                    .on_hover_text(format!("Layer {}", bit + 1))
-                    .clicked()
-                {
+                if ui.selectable_label(on, text).on_hover_text(format!("Layer {}", bit + 1)).clicked() {
                     *bits ^= 1 << bit;
                 }
             }
@@ -3870,13 +3872,14 @@ fn light_shadow_ui(ui: &mut Ui, l: &mut Light, scene: &kit::gamesys::ShadowSetti
     ui.label(RichText::new("SHADOWS").size(10.5).strong().color(MUTED()));
     ui.horizontal(|ui| {
         label(ui, "Technique");
-        egui::ComboBox::from_id_salt("light_shadow_technique")
-            .selected_text(l.shadow.technique.label())
-            .show_ui(ui, |ui| {
+        egui::ComboBox::from_id_salt("light_shadow_technique").selected_text(l.shadow.technique.label()).show_ui(
+            ui,
+            |ui| {
                 for t in ShadowTechnique::ALL {
                     ui.selectable_value(&mut l.shadow.technique, t, t.label());
                 }
-            });
+            },
+        );
     });
     let resolved = kit::light::resolve_shadow(l, scene).0;
     if l.shadow.technique == ShadowTechnique::Inherit {
@@ -3903,7 +3906,9 @@ fn light_shadow_ui(ui: &mut Ui, l: &mut Light, scene: &kit::gamesys::ShadowSetti
     ui.horizontal(|ui| {
         label(ui, "Extrusion");
         ui.add(egui::DragValue::new(&mut l.shadow.extrusion_distance).range(0.0..=100_000.0).speed(0.5).suffix(" m"))
-            .on_hover_text("Volume length; 0 extrudes to infinity (exact). Orthographic cameras always use a finite length");
+            .on_hover_text(
+                "Volume length; 0 extrudes to infinity (exact). Orthographic cameras always use a finite length",
+            );
     });
     ui.horizontal(|ui| {
         label(ui, "Quality");
@@ -3951,13 +3956,11 @@ fn light_shadow_ui(ui: &mut Ui, l: &mut Light, scene: &kit::gamesys::ShadowSetti
     }
     ui.horizontal(|ui| {
         label(ui, "Debug");
-        egui::ComboBox::from_id_salt("light_shadow_debug")
-            .selected_text(l.shadow.debug.label())
-            .show_ui(ui, |ui| {
-                for d in ShadowDebug::ALL {
-                    ui.selectable_value(&mut l.shadow.debug, d, d.label());
-                }
-            });
+        egui::ComboBox::from_id_salt("light_shadow_debug").selected_text(l.shadow.debug.label()).show_ui(ui, |ui| {
+            for d in ShadowDebug::ALL {
+                ui.selectable_value(&mut l.shadow.debug, d, d.label());
+            }
+        });
     });
 }
 
@@ -4271,7 +4274,7 @@ fn audio_section(ui: &mut Ui, ed: &mut Editor, e: Entity) {
 }
 
 fn terrain_section(ui: &mut Ui, ed: &mut Editor, e: Entity) {
-    use kit::gamesys::{SculptTool, TERRAIN_RESOLUTIONS, Terrain};
+    use kit::gamesys::{SculptTool, Terrain, TERRAIN_RESOLUTIONS};
     let Some(mut t) = ed.world().get_cloned::<Terrain>(e) else { return };
     let gen_id = Id::new(("terrain_gen", e));
     let (mut seed, mut height, mut rough): (u32, f32, f32) =
@@ -6093,7 +6096,11 @@ fn draw_interface_node(
         let child_width = node_style_value(child, "width")
             .and_then(|v| parse_ui_length(v, full_width))
             .unwrap_or_else(|| {
-                if is_row { (full_width - gap * (flow_count - 1) as f32) / flow_count as f32 } else { full_width }
+                if is_row {
+                    (full_width - gap * (flow_count - 1) as f32) / flow_count as f32
+                } else {
+                    full_width
+                }
             })
             .clamp(0.0, full_width);
         let child_height = node_style_value(child, "height")

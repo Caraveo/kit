@@ -1,7 +1,7 @@
 //! The Export wizard: pick a platform, choose where to put the build, export,
 //! then open the folder or run the game.
 
-use crate::export::{Availability, Group, Platform, platforms};
+use crate::export::{platforms, Availability, Group, Platform};
 use crate::state::Editor;
 use crate::theme::*;
 use egui::{Color32, CornerRadius, Frame, Id, Margin, RichText, Sense, Stroke, Vec2};
@@ -45,6 +45,7 @@ impl ExportWizard {
     }
 
     pub fn refresh(&mut self, ed: &Editor) {
+        crate::hooks::reload();
         let bin_dir =
             std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.to_path_buf())).unwrap_or_default();
         let project_root = ed.project.as_ref().map(|p| p.root().to_path_buf());
@@ -378,7 +379,7 @@ fn protection_module(
     platform: &Platform,
     import_key: &mut bool,
 ) {
-    use crate::export::{Protection, protection_supported};
+    use crate::export::{protection_supported, Protection};
     ui.add_space(10.0);
     crate::widgets::section_label(ui, "PROTECTION");
     if protection_supported(platform, wiz.protection).is_err() {

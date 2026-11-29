@@ -9,7 +9,7 @@
 use anyhow::{Context, Result};
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Group {
@@ -260,7 +260,12 @@ pub fn parse(text: &str, dir: Option<&Path>) -> Result<Platform> {
 
 /// Where installed hooks live, next to the editor.
 pub fn install_dirs(bin_dir: &Path) -> Vec<PathBuf> {
-    vec![bin_dir.join("hooks"), bin_dir.join("../Resources/hooks"), bin_dir.join("../share/kit/hooks")]
+    let mut dirs = vec![bin_dir.join("hooks"), bin_dir.join("../Resources/hooks"), bin_dir.join("../share/kit/hooks")];
+    if let Some(config) = crate::export::config_dir() {
+        dirs.push(config.join("hooks"));
+    }
+
+    dirs
 }
 
 /// Whether the project opted into the generic Hook Manager Circuit.
@@ -299,13 +304,27 @@ pub fn load(dirs: &[PathBuf]) -> Vec<Platform> {
     hooks
 }
 
-/// Every export platform (loaded once).
+fn registry() -> &'static Mutex<&'static [Platform]> {
+    static HOOKS: OnceLock<Mutex<&'static [Platform]>> = OnceLock::new();
+    HOOKS.get_or_init(|| Mutex::new(&[]))
+}
+
+/// Reload installed hooks so a Hook Manager install is visible without
+/// restarting the editor.
+pub fn reload() {
+    let bin_dir = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)).unwrap_or_default();
+    let loaded: &'static [Platform] = Box::leak(load(&install_dirs(&bin_dir)).into_boxed_slice());
+    *registry().lock().expect("hook registry lock poisoned") = loaded;
+}
+
+/// Every export platform.
 pub fn all() -> &'static [Platform] {
-    static HOOKS: OnceLock<Vec<Platform>> = OnceLock::new();
-    HOOKS.get_or_init(|| {
+    let mut hooks = registry().lock().expect("hook registry lock poisoned");
+    if hooks.is_empty() {
         let bin_dir = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)).unwrap_or_default();
-        load(&install_dirs(&bin_dir))
-    })
+        *hooks = Box::leak(load(&install_dirs(&bin_dir)).into_boxed_slice());
+    }
+    *hooks
 }
 
 #[cfg(test)]
@@ -366,5 +385,24 @@ mod tests {
         assert!(steam.capabilities.publishing_authentication);
         assert!(steam.capabilities.publishing_actions.iter().any(|a| a.id == "upload-build"));
         assert!(steam.export.is_none(), "Steam must not claim an exporter without Steamworks tooling");
+    }
+
+    #[test]
+    fn installed_steam_hook_replaces_request_access() {
+        let dir = std::env::temp_dir().join(format!("kit_steam_hook_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("steam")).unwrap();
+        std::fs::write(
+            dir.join("steam/hook.toml"),
+            "id = \"steam\"\nname = \"Steam\"\ngroup = \"desktop\"\naccess = \"request\"\n\
+             schema = 1\nversion = \"0.1.0\"\nkit = \">=0.1.3, <0.2.0\"\nplatforms = [\"windows\", \"linux\", \"macos\"]\n\
+             [export]\ncommand = \"export\"\nargs = [\"--project\", \"{project}\", \"--out\", \"{out}\"]\n",
+        )
+        .unwrap();
+        let steam = load(&[dir.clone()]).into_iter().find(|h| h.id == "steam").unwrap();
+        assert!(matches!(steam.access, Access::Request));
+        assert_eq!(steam.export.unwrap().command, "export");
+        assert!(crate::export::availability(&steam, &dir).can_export());
+        let _ = std::fs::remove_dir_all(dir);
     }
 }
