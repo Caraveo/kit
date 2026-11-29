@@ -129,7 +129,7 @@ fn shader_button_requires_an_enabled_installed_circuit() {
     let mut lock = kit_circuit::lock::Lock::load(&h.dir).unwrap();
     lock.upsert(kit_circuit::lock::Locked {
         id: "kit.shader".into(),
-        version: "0.1.0".into(),
+        version: "0.1.2".into(),
         sha256: "test".into(),
         source: "test".into(),
         enabled: true,
