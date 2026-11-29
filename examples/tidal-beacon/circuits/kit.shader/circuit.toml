@@ -1,0 +1,127 @@
+schema = 1
+
+[circuit]
+id = "kit.shader"
+name = "Shaders"
+publisher = "kit"
+description = "Create and edit shaders and materials for Kit."
+version = "0.1.2"
+channel = "alpha"
+license = "MIT"
+kit = ">=0.0.8"
+platforms = ["linux", "macos", "windows"]
+architectures = ["any"]
+permissions = ["project.read", "project.write"]
+documentation = "https://github.com/caraveo/kit/tree/main/circuit/shaders"
+repository = "https://github.com/caraveo/kit"
+release_notes = "NOTES.md"
+
+[[component]]
+id = "grass"
+name = "Grass"
+description = "Cover terrain or all sides of a model with animated grass, or grow a flat field on other objects. Appears in Play."
+
+[[component.fields]]
+key = "rows"
+type = "integer"
+label = "Rows"
+description = "Rows for a flat field; with Columns, controls minimum mesh density."
+default = 8
+min = 1
+max = 16
+
+[[component.fields]]
+key = "columns"
+type = "integer"
+label = "Columns"
+description = "Columns for a flat field; with Rows, controls minimum mesh density."
+default = 8
+min = 1
+max = 16
+
+[[component.fields]]
+key = "spacing"
+type = "number"
+label = "Spacing"
+description = "Field spacing or target spacing on a surface; capped at 256 clumps on models and 16384 on terrain."
+default = 0.8
+min = 0.1
+max = 10.0
+
+[[component.fields]]
+key = "length"
+type = "number"
+label = "Grass length"
+description = "Multiplier for blade length, measured outward from the surface."
+default = 1.0
+min = 0.1
+max = 5.0
+
+[[component]]
+id = "water"
+name = "Water"
+description = "Create an animated lake surface at this object's position. Appears in Play on desktop Vulkan."
+
+[[component.fields]]
+key = "width"
+type = "number"
+label = "Width"
+default = 10.0
+min = 0.1
+max = 1000.0
+
+[[component.fields]]
+key = "depth"
+type = "number"
+label = "Depth"
+description = "Surface size along the object's Z axis, not water depth."
+default = 10.0
+min = 0.1
+max = 1000.0
+
+[[component.fields]]
+key = "wave_height"
+type = "number"
+label = "Wave height"
+default = 0.15
+min = 0.0
+max = 2.0
+
+[[component.fields]]
+key = "wave_speed"
+type = "number"
+label = "Wave speed"
+default = 1.0
+min = 0.0
+max = 5.0
+
+[[component.fields]]
+key = "opacity"
+type = "number"
+label = "Opacity"
+default = 0.75
+min = 0.0
+max = 1.0
+
+[[component.fields]]
+key = "shore_width"
+type = "number"
+label = "Shore length"
+description = "Distance through shallow water over which the shoreline effect fades."
+default = 1.0
+min = 0.0
+max = 20.0
+
+[[component.fields]]
+key = "shore_strength"
+type = "number"
+label = "Shore strength"
+default = 0.8
+min = 0.0
+max = 1.0
+
+[[component.fields]]
+key = "shore_color"
+type = "color"
+label = "Shore color"
+default = "#d9fff2"

@@ -1,0 +1,10 @@
+# Sky Circuit
+
+## 0.1.2
+
+- Repackaged for the Kit 0.1.2 release.
+
+The initial release provides gradient, procedural, and space backgrounds,
+animated time-of-day, stars, a procedural sun, and perspective/orthographic
+safe fullscreen rendering. LUT atmosphere, HDRI/cubemap import, volumetric
+clouds, moon/weather, and environment probes are intentionally not included.
