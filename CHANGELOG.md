@@ -1,6 +1,6 @@
 # Changelog
 
-## v0.0.10: Windows build and launcher fixes
+## v0.1.0: Windows build and launcher fixes
 
 - Fixed Windows DirectX 12 dependency resolution by aligning `gpu-allocator` with the Windows 0.62 bindings used by `wgpu`.
 - Made launcher release activation compile on Windows by using platform-specific directory links.
