@@ -24,6 +24,7 @@ kit_collider.workspace = true
 kit_physics.workspace = true
 kit_path.workspace = true
 kit_audio.workspace = true
+kit_localization = { path = "../kit_localization" }
 # The Multiplayer Circuit's runtime: dormant unless a project installs and enables it.
 kit_multiplayer = { path = "../../circuit/multiplayer/runtime" }
 kit_cinematics = { path = "../../circuit/cinematics/runtime" }

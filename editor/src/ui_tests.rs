@@ -56,6 +56,39 @@ impl Harness {
         self.ed.track_changes(at_rest);
     }
 
+    /// Scroll the panel under a marked widget until it's fully on screen
+    /// (taller controls can push it below the fold, as for a real user).
+    fn reveal(&mut self, name: &'static str) -> Rect {
+        for _ in 0..20 {
+            let r = ui::marked(&self.ctx, name).unwrap_or_else(|| panic!("{name} drawn"));
+            if r.bottom() <= 880.0 {
+                // Let smooth scrolling settle so the click lands where it's drawn.
+                let mut last = r;
+                for _ in 0..30 {
+                    self.frame(vec![]);
+                    let now = ui::marked(&self.ctx, name).unwrap();
+                    if now == last {
+                        return now;
+                    }
+                    last = now;
+                }
+                return last;
+            }
+            let over = Pos2::new(r.center().x, (r.top() - 80.0).max(40.0));
+            self.frame(vec![
+                Event::PointerMoved(over),
+                Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Line,
+                    delta: Vec2::new(0.0, -3.0),
+                    phase: egui::TouchPhase::Move,
+                    modifiers: Modifiers::NONE,
+                },
+            ]);
+            self.frame(vec![]);
+        }
+        ui::marked(&self.ctx, name).unwrap()
+    }
+
     fn click(&mut self, pos: Pos2) {
         self.frame(vec![Event::PointerMoved(pos)]);
         self.frame(vec![Event::PointerButton {
@@ -125,19 +158,40 @@ fn shader_circuit_version() -> String {
 }
 
 #[test]
-fn shader_button_requires_an_enabled_installed_circuit() {
+fn shader_button_requires_an_enabled_circuit_with_a_native_editor() {
     let mut h = Harness::new("shader_circuit");
     assert!(ui::marked(&h.ctx, "open_shaders").is_none());
     let dir = h.dir.join("circuits/kit.shader");
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(
-        dir.join("circuit.toml"),
-        format!(
-            "schema = 1\n[circuit]\nid = \"kit.shader\"\nname = \"Shaders\"\npublisher = \"kit\"\ndescription = \"Shaders\"\nversion = \"{}\"\nlicense = \"MIT\"\nkit = \">=0.0.1\"\nplatforms = [\"linux\", \"macos\", \"windows\"]\n",
-            shader_circuit_version()
-        ),
-    )
-    .unwrap();
+    let manifest = format!(
+        "schema = 1\n[circuit]\nid = \"kit.shader\"\nname = \"Shaders\"\npublisher = \"kit\"\ndescription = \"Shaders\"\nversion = \"{}\"\nlicense = \"MIT\"\nkit = \">=0.0.1\"\nplatforms = [\"linux\", \"macos\", \"windows\"]\n",
+        shader_circuit_version()
+    );
+    // Installed and enabled, but this release has no native editor: no button
+    // (it could only fail to open).
+    std::fs::write(dir.join("circuit.toml"), &manifest).unwrap();
+    let mut lock = kit_circuit::lock::Lock::load(&h.dir).unwrap();
+    lock.upsert(kit_circuit::lock::Locked {
+        id: "kit.shader".into(),
+        version: shader_circuit_version(),
+        sha256: "test".into(),
+        source: "test".into(),
+        enabled: true,
+    });
+    lock.save(&h.dir).unwrap();
+    h.frame(vec![]);
+    assert!(ui::marked(&h.ctx, "open_shaders").is_none(), "no editor shipped, no button");
+    // A release that ships its editor for this computer shows the button.
+    let target = format!("{}-{}", kit_circuit::manifest::host_platform(), std::env::consts::ARCH);
+    let manifest = manifest.replace(
+        "platforms = [",
+        "architectures = [\"x86_64\", \"aarch64\"]\npermissions = [\"native\", \"editor.ui\"]\nplatforms = [",
+    ) + &format!("[entry.native]\n\"{target}\" = \"native/editor\"\n");
+    std::fs::create_dir_all(dir.join("native")).unwrap();
+    std::fs::write(dir.join("native/editor"), b"x").unwrap();
+    std::fs::write(dir.join("circuit.toml"), manifest).unwrap();
+    // The lockfile changing is what refreshes the editor's Circuit list.
+    std::thread::sleep(std::time::Duration::from_millis(20));
     let mut lock = kit_circuit::lock::Lock::load(&h.dir).unwrap();
     lock.upsert(kit_circuit::lock::Locked {
         id: "kit.shader".into(),
@@ -1981,7 +2035,8 @@ fn installed_shaders_offers_grass_component() {
     });
     lock.save(&h.dir).unwrap();
     h.frame(vec![]);
-    h.click(ui::marked(&h.ctx, "add_component_menu").unwrap().center());
+    let menu = h.reveal("add_component_menu");
+    h.click(menu.center());
     h.frame(vec![]);
     h.click(ui::marked(&h.ctx, "add_water_component").expect("Water menu item").center());
     let extra = h.ed.world().get_cloned::<kit::gamesys::ExtraData>(cube).unwrap();
@@ -1992,7 +2047,8 @@ fn installed_shaders_offers_grass_component() {
     assert_eq!(scene.entities.iter().find(|e| e.name == "Cube").unwrap().extra["water"]["opacity"], 0.75);
     h.ed.app.world.get_mut::<kit::gamesys::ExtraData>(cube).unwrap().0.remove("water");
     h.frame(vec![]);
-    h.click(ui::marked(&h.ctx, "add_component_menu").unwrap().center());
+    let menu = h.reveal("add_component_menu");
+    h.click(menu.center());
     h.frame(vec![]);
     h.click(ui::marked(&h.ctx, "add_grass_component").expect("Grass menu item").center());
     let extra = h.ed.world().get_cloned::<kit::gamesys::ExtraData>(cube).unwrap();
@@ -2289,4 +2345,39 @@ fn enabled_box_and_component_disabled_box_switch_things_off_and_save() {
     let cube2 = kit::scene::find_by_name(ed2.world(), "Cube").unwrap();
     assert!(ed2.world().has::<kit::scene::Inactive>(cube2));
     assert!(kit::gamesys::feature_disabled(ed2.world(), cube2, "Physics"));
+}
+
+#[test]
+fn hook_manager_opens_only_from_the_project_menu_when_enabled() {
+    let mut h = Harness::new("hook_manager_menu");
+    h.click(ui::marked(&h.ctx, "project_menu").expect("Project menu").center());
+    assert!(ui::marked(&h.ctx, "project_hook_manager").is_none(), "no Hook Manager without the Circuit");
+    h.frame(vec![Event::Key {
+        key: Key::Escape,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    }]);
+    // Enable the Hook Manager Circuit from its source manifest.
+    let dir = h.dir.join("circuits/kit.hook-manager");
+    std::fs::create_dir_all(&dir).unwrap();
+    let manifest = include_str!("../../circuit/hook-manager/circuit.toml");
+    assert!(!manifest.contains("[config"), "the Circuit has no settings (no server address to show)");
+    std::fs::write(dir.join("circuit.toml"), manifest).unwrap();
+    let version = manifest.lines().find_map(|l| l.strip_prefix("version = ")).unwrap().trim_matches('"').to_owned();
+    let mut lock = kit_circuit::lock::Lock::load(&h.dir).unwrap();
+    lock.upsert(kit_circuit::lock::Locked {
+        id: "kit.hook-manager".into(),
+        version,
+        sha256: "test".into(),
+        source: "test".into(),
+        enabled: true,
+    });
+    lock.save(&h.dir).unwrap();
+    h.frame(vec![]);
+    h.click(ui::marked(&h.ctx, "project_menu").unwrap().center());
+    let item = ui::marked(&h.ctx, "project_hook_manager").expect("Project → Hook Manager…");
+    h.click(item.center());
+    assert!(h.st.hooks.open, "it opens the Hook Manager");
 }

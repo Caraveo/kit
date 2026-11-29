@@ -1,0 +1,11 @@
+[package]
+name = "kit_localization"
+description = "Kit's native localization runtime for editor and game message catalogs."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+kit_core.workspace = true
+serde.workspace = true
+serde_json.workspace = true

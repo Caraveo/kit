@@ -2,6 +2,9 @@
 
 First release, synchronized with Kit 0.1.4.
 
+- Project → Hook Manager is the one place to install, update and remove
+  platform Hooks. The Circuit has no settings.
+
 - Platform Hooks live in `hook/<platform>` and keep their own `hook.toml`;
   they are distinct from engine Modules and Circuits.
 - Hook packages (`.kithook` + `hook.json`) are packed deterministically and

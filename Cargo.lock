@@ -2548,9 +2548,11 @@ dependencies = [
  "kit_graphics",
  "kit_input",
  "kit_light",
+ "kit_localization",
  "kit_particles",
  "kit_path",
  "kit_physics",
+ "kit_preflight",
  "kit_preview",
  "kit_render",
  "kit_resource",
@@ -2578,6 +2580,7 @@ dependencies = [
  "kit_circuit",
  "kit_export_security",
  "kit_hook_sdk",
+ "kit_preflight",
  "kit_realtime",
  "kit_rex",
  "kit_web",
@@ -2749,6 +2752,7 @@ dependencies = [
  "kit_gamesys",
  "kit_graphics",
  "kit_input",
+ "kit_localization",
  "kit_multiplayer",
  "kit_particles",
  "kit_path",
@@ -2875,6 +2879,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "kit_localization"
+version = "0.1.4"
+dependencies = [
+ "kit_core",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "kit_mcp"
 version = "0.1.4"
 dependencies = [
@@ -2953,6 +2966,18 @@ dependencies = [
  "kit_light",
  "kit_scene",
  "naga",
+]
+
+[[package]]
+name = "kit_preflight"
+version = "0.1.4"
+dependencies = [
+ "anyhow",
+ "kit_circuit",
+ "kit_resource",
+ "semver",
+ "serde",
+ "tempfile",
 ]
 
 [[package]]

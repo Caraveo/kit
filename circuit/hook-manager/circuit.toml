@@ -16,9 +16,3 @@ permissions = ["project.read", "project.write", "editor.ui", "network.client"]
 documentation = "https://kitgameengine.win/docs/hooks"
 repository = "https://github.com/Caraveo/kit"
 release_notes = "NOTES.md"
-
-[config.registry_url]
-type = "url"
-label = "Hook registry"
-default = "https://circuit.kitgameengine.win/api/v1"
-description = "Authenticated Circuit API endpoint used for Hook discovery and package downloads."

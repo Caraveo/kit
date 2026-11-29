@@ -27,6 +27,7 @@ rfd.workspace = true
 serde_json.workspace = true
 kit_rex.workspace = true
 kit_circuit.workspace = true
+kit_preflight = { path = "../modules/kit_preflight" }
 kit_hook_sdk.workspace = true
 semver = "1"
 webbrowser = "1"

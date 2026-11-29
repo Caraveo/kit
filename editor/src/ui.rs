@@ -99,6 +99,7 @@ pub struct UiState {
     viewport_placement: Option<Preset>,
     pub gizmo: crate::move_gizmo::MoveGizmo,
     pub export: crate::export_wizard::ExportWizard,
+    pub steam_export: crate::export_wizard::ExportWizard,
     pub diagram: crate::diagram_view::DiagramView,
     pub rigg: crate::rigg_mode::RiggState,
     pub rex: crate::rex_panel::RexPanel,
@@ -489,6 +490,7 @@ impl UiState {
             viewport_placement: None,
             gizmo: Default::default(),
             export: Default::default(),
+            steam_export: Default::default(),
             diagram: Default::default(),
             rigg: Default::default(),
             rex: Default::default(),
@@ -609,6 +611,7 @@ pub enum PopupKind {
     CircuitSettings,
     Publish,
     Export,
+    SteamExport,
     NewProject,
     Help,
 }
@@ -642,6 +645,9 @@ pub fn popup_kinds(st: &UiState, _ed: &Editor) -> Vec<PopupKind> {
     if st.export.open {
         kinds.push(PopupKind::Export);
     }
+    if st.steam_export.open {
+        kinds.push(PopupKind::SteamExport);
+    }
     if st.new_project.is_some() {
         kinds.push(PopupKind::NewProject);
     }
@@ -662,6 +668,7 @@ pub fn close_popup(kind: PopupKind, st: &mut UiState, _ed: &mut Editor) {
         PopupKind::CircuitSettings => st.circuit_settings.close(),
         PopupKind::Publish => st.publish.open = false,
         PopupKind::Export => st.export.open = false,
+        PopupKind::SteamExport => st.steam_export.open = false,
         PopupKind::NewProject => st.new_project = None,
         PopupKind::Help => st.help = false,
     }
@@ -692,8 +699,18 @@ pub fn draw_popup(root: &mut Ui, ed: &mut Editor, st: &mut UiState, kind: PopupK
             if wizard.import_key {
                 st.requests.push(Request::ImportPublisherKey);
             }
-            if wizard.open_hook_manager {
-                st.hooks.show(ed);
+            if wizard.open_steam {
+                st.export.open = false;
+                st.steam_export.show_steam(ed);
+            }
+        }
+        PopupKind::SteamExport => {
+            let wizard = crate::export_wizard::window(&ctx, ed, &mut st.steam_export);
+            if wizard.pick_folder {
+                st.requests.push(Request::PickExportFolder);
+            }
+            if wizard.import_key {
+                st.requests.push(Request::ImportPublisherKey);
             }
         }
         PopupKind::NewProject => {
@@ -1072,9 +1089,6 @@ pub fn draw(root: &mut Ui, ed: &mut Editor, st: &mut UiState, detached: bool) {
         if wizard.import_key {
             st.requests.push(Request::ImportPublisherKey);
         }
-        if wizard.open_hook_manager {
-            st.hooks.show(ed);
-        }
         if let Some(wizard) = st.new_project.as_mut() {
             match crate::new_project::window(&ctx, wizard) {
                 Some(crate::new_project::Action::Browse) => st.requests.push(Request::BrowseNewProject),
@@ -1421,6 +1435,17 @@ fn header(ui: &mut Ui, ed: &mut Editor, st: &mut UiState) {
                     st.circuits.show_for(ed);
                     ui.close();
                 }
+                // The one place to manage platform Hooks.
+                if crate::circuit_ui::is_enabled("kit.hook-manager") {
+                    let r = ui
+                        .add_enabled(ed.project.is_some(), egui::Button::new("Hook Manager…"))
+                        .on_hover_text("Install and update platform Hooks such as Steam");
+                    mark(ui, "project_hook_manager", r.rect);
+                    if r.clicked() {
+                        st.hooks.show(ed);
+                        ui.close();
+                    }
+                }
                 if crate::circuit_ui::is_enabled("kit.publish") {
                     if ui.add_enabled(ed.project.is_some(), egui::Button::new("Publish…")).clicked() {
                         st.publish.open = true;
@@ -1640,7 +1665,7 @@ fn project_filter(ui: &mut Ui, ed: &mut Editor, st: &mut UiState) {
     Frame::new()
         .fill(BG())
         .stroke(Stroke::new(1.0, STAGE_BORDER()))
-        .corner_radius(CornerRadius::same(12))
+        .corner_radius(CornerRadius::same(crate::theme::radius::PANEL))
         .inner_margin(Margin::symmetric(12, 4))
         .show(ui, |ui| {
             ui.horizontal_centered(|ui| {
@@ -1787,7 +1812,9 @@ fn footer(ui: &mut Ui, ed: &mut Editor, st: &mut UiState) {
             .on_hover_text(shadow_stats_text(&stats));
         }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if crate::circuit_ui::is_enabled("kit.shader") {
+            // Only when the installed Shaders Circuit actually ships its editor
+            // for this computer (releases without it would fail to open).
+            if crate::circuit_ui::has_native_editor("kit.shader") {
                 let button = ui.button("Shaders").on_hover_text("Open the Shaders Circuit editor");
                 mark(ui, "open_shaders", button.rect);
                 if button.clicked() {
@@ -2533,7 +2560,7 @@ fn rename_asset_dialog(ctx: &egui::Context, ed: &mut Editor, st: &mut UiState) {
             Frame::new()
                 .fill(DIALOG_BG())
                 .stroke(Stroke::new(1.0, DIALOG_BORDER()))
-                .corner_radius(CornerRadius::same(15))
+                .corner_radius(CornerRadius::same(crate::theme::radius::DIALOG))
                 .inner_margin(Margin::same(22)),
         )
         .show(ctx, |ui| {
@@ -2671,7 +2698,7 @@ fn delete_asset_dialog(ctx: &egui::Context, ed: &mut Editor, st: &mut UiState) {
             Frame::new()
                 .fill(DIALOG_BG())
                 .stroke(Stroke::new(1.0, DIALOG_BORDER()))
-                .corner_radius(CornerRadius::same(15))
+                .corner_radius(CornerRadius::same(crate::theme::radius::DIALOG))
                 .inner_margin(Margin::same(22)),
         )
         .show(ctx, |ui| {
@@ -2743,7 +2770,7 @@ fn new_asset_dialog(ctx: &egui::Context, ed: &mut Editor, st: &mut UiState) {
             Frame::new()
                 .fill(DIALOG_BG())
                 .stroke(Stroke::new(1.0, DIALOG_BORDER()))
-                .corner_radius(CornerRadius::same(15))
+                .corner_radius(CornerRadius::same(crate::theme::radius::DIALOG))
                 .inner_margin(Margin::same(22)),
         )
         .show(ctx, |ui| {
@@ -2835,6 +2862,9 @@ fn vec3_row(ui: &mut Ui, label: &str, v: &mut Vec3, speed: f32) -> bool {
     let mut changed = false;
     ui.horizontal(|ui| {
         ui.add_sized([62.0, 20.0], egui::Label::new(RichText::new(label).size(12.0).color(LABEL())));
+        // Compact numeric fields: 8 px side padding keeps three of them
+        // within the inspector's width.
+        ui.spacing_mut().button_padding.x = crate::theme::space::M;
         let w = ((ui.available_width() - 16.0) / 3.0).max(30.0);
         for (i, color) in [AXIS_X(), AXIS_Y(), AXIS_Z()].into_iter().enumerate() {
             let axis = ["X", "Y", "Z"][i];
@@ -5128,7 +5158,7 @@ fn viewport(ui: &mut Ui, ed: &mut Editor, st: &mut UiState) {
     }
 
     let painter = ui.painter_at(rect);
-    let radius = CornerRadius::same(16);
+    let radius = CornerRadius::same(crate::theme::radius::DIALOG);
     match st.viewport_tex {
         Some(tex) => {
             egui::Image::new(egui::load::SizedTexture::new(tex, rect.size())).corner_radius(radius).paint_at(ui, rect);
@@ -5454,9 +5484,15 @@ fn viewport(ui: &mut Ui, ed: &mut Editor, st: &mut UiState) {
             Frame::new()
                 .fill(DOCK_BG())
                 .stroke(Stroke::new(1.0, DOCK_BORDER()))
-                .corner_radius(CornerRadius::same(14))
-                .inner_margin(Margin::same(5))
-                .shadow(egui::Shadow { offset: [0, 12], blur: 35, spread: 0, color: Color32::from_black_alpha(110) })
+                .corner_radius(CornerRadius::same(crate::theme::radius::DIALOG))
+                .inner_margin(Margin::same(crate::theme::space::S as i8))
+                // Subtle elevation: a thin border does the work, not a heavy shadow.
+                .shadow(egui::Shadow {
+                    offset: [0, 3],
+                    blur: 12,
+                    spread: 0,
+                    color: Color32::from_black_alpha(if crate::theme::is_light() { 22 } else { 70 }),
+                })
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 4.0;
@@ -5688,7 +5724,7 @@ fn welcome(ctx: &egui::Context, ed: &mut Editor, st: &mut UiState) {
             Frame::new()
                 .fill(DIALOG_BG())
                 .stroke(Stroke::new(1.0, DIALOG_BORDER()))
-                .corner_radius(CornerRadius::same(15))
+                .corner_radius(CornerRadius::same(crate::theme::radius::DIALOG))
                 .inner_margin(Margin::same(26)),
         )
         .backdrop_color(Color32::from_rgba_unmultiplied(0x10, 0x0c, 0x18, 0xb3))
@@ -5746,7 +5782,7 @@ fn help(ctx: &egui::Context, st: &mut UiState, controls: &crate::controls::Contr
             Frame::new()
                 .fill(DIALOG_BG())
                 .stroke(Stroke::new(1.0, DIALOG_BORDER()))
-                .corner_radius(CornerRadius::same(15))
+                .corner_radius(CornerRadius::same(crate::theme::radius::DIALOG))
                 .inner_margin(Margin::same(24)),
         )
         .show(ctx, |ui| {
@@ -5804,8 +5840,8 @@ fn notice(ctx: &egui::Context, ed: &mut Editor) {
 /// A ghost button drawn over the (always dark) 3D viewport.
 fn interface_viewport(ui: &mut Ui, ed: &mut Editor, st: &mut UiState, rect: egui::Rect) {
     let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, CornerRadius::same(16), STAGE_BG());
-    painter.rect_stroke(rect, CornerRadius::same(16), Stroke::new(1.0, STAGE_BORDER()), egui::StrokeKind::Inside);
+    painter.rect_filled(rect, CornerRadius::same(crate::theme::radius::DIALOG), STAGE_BG());
+    painter.rect_stroke(rect, CornerRadius::same(crate::theme::radius::DIALOG), Stroke::new(1.0, STAGE_BORDER()), egui::StrokeKind::Inside);
     let Some(interface) = st.interface.as_mut() else { return };
     let inner = rect.shrink(16.0);
     if !inner.is_positive() {

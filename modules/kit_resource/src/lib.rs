@@ -17,6 +17,48 @@ use std::time::SystemTime;
 
 pub const PROJECT_FILE: &str = "kit.project";
 
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum RequirementPhase {
+    #[default]
+    Open,
+    Editor,
+    Run,
+    Multiplayer,
+    Export,
+    Optional,
+}
+
+impl RequirementPhase {
+    pub fn blocks_opening(self) -> bool {
+        matches!(self, Self::Open | Self::Editor)
+    }
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct EngineRequirement {
+    pub version: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct ProjectRequirement {
+    pub id: String,
+    pub version: Option<String>,
+    pub required: bool,
+    pub phase: RequirementPhase,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct ProjectRequirements {
+    pub engine: EngineRequirement,
+    pub modules: Vec<ProjectRequirement>,
+    pub circuits: Vec<ProjectRequirement>,
+    pub hooks: Vec<ProjectRequirement>,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct ProjectSection {
@@ -102,6 +144,7 @@ pub struct ProjectConfig {
     pub physics: PhysicsSection,
     pub rex: RexSection,
     pub mcp: McpSection,
+    pub requirements: ProjectRequirements,
 }
 
 impl ProjectConfig {

@@ -102,7 +102,7 @@ Kit never runs hooks from inside a project folder. Hooks are installed beside Ki
 ## Installable Hooks (Hook Manager)
 
 With the **Hook Manager** Circuit (`kit.hook-manager`) enabled in a project,
-**Export → Hook Manager…** lists the Hooks in the Circuit API catalog and
+**Project → Hook Manager…** lists the Hooks in the Circuit API catalog and
 installs them for your user: verified (size, SHA-256 and a Hook-specific
 publisher signature, required when a Hook ships an exporter), unpacked
 atomically into the Kit settings folder's `hook/<id>/`, with only the declared

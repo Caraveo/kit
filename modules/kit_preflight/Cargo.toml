@@ -1,0 +1,16 @@
+[package]
+name = "kit_preflight"
+description = "Safe project dependency inspection before Kit project initialization."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+kit_circuit.workspace = true
+kit_resource.workspace = true
+semver = "1"
+serde.workspace = true
+
+[dev-dependencies]
+tempfile = "3"

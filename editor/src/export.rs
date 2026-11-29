@@ -371,11 +371,10 @@ impl ExportJob {
             }
             Availability::Hook(external) => return self.run_hook(external),
             Availability::RequestAccess => bail!(
-                "{} needs access from the platform holder. Apply at {}, then install the {} hook into hook/{}/ next to Kit.",
+                "{} needs access from the platform holder. Apply at {}, then install the {} Hook from Project → Hook Manager.",
                 self.platform.name,
                 self.platform.request_url.unwrap_or("their developer portal"),
-                self.platform.name,
-                self.platform.id
+                self.platform.name
             ),
             Availability::NeedsPlayer(why) | Availability::Unavailable(why) => bail!("{why}"),
         };

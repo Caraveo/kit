@@ -71,6 +71,7 @@ pub fn add_default_modules(app: &mut App, project_root: std::path::PathBuf, conf
     let physics = &config.physics;
     let sky_enabled = circuit_enabled(&project_root, "kit_sky");
     app.add_module(kit_resource::ResourceModule { root: project_root })
+        .add_module(kit_localization::LocalizationModule::default())
         .add_module(kit_scene::SceneModule)
         .add_module(kit_input::InputModule)
         .add_module(kit_gamesys::GameSysModule)

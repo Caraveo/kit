@@ -35,7 +35,7 @@ SteamCMD (yours) ── SteamPipe ──▶ Steamworks → Builds → you review
 
 1. In your project, install and enable the **Hook Manager** Circuit (Project →
    Circuit Manager).
-2. **Export → Hook Manager…** (or **Get the Steam Hook…** on the Steam card) →
+2. **Project → Hook Manager…** →
    **Steam** → **Install**. Kit verifies the signed package and installs it for
    your user.
 3. Steam appears in Export with its own panel. Disabling the Hook Manager in a

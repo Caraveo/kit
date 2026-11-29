@@ -354,6 +354,7 @@ impl EditorApp {
             PopupKind::CircuitSettings => ((560, 600), (480, 500)),
             PopupKind::Publish => ((700, 760), (620, 640)),
             PopupKind::Export => ((640, 700), (580, 600)),
+            PopupKind::SteamExport => ((760, 820), (620, 600)),
             PopupKind::NewProject => ((638, 620), (590, 520)),
             PopupKind::Help => ((428, 520), (390, 460)),
         }
@@ -361,8 +362,12 @@ impl EditorApp {
 
     fn create_popup(&self, event_loop: &ActiveEventLoop, gfx: &Gfx, kind: PopupKind) -> Result<PopupGpu> {
         let ((width, height), (min_width, min_height)) = Self::popup_size(kind);
+        let title = match kind {
+            PopupKind::SteamExport => "Steam Export",
+            _ => "Kit",
+        };
         let attributes = Window::default_attributes()
-            .with_title("Kit")
+            .with_title(title)
             .with_transparent(true)
             .with_decorations(false)
             .with_resizable(false)

@@ -17,6 +17,8 @@ kit_diagram.workspace = true
 kit_rigg.workspace = true
 kit_xui.workspace = true
 kit_preview.workspace = true
+kit_localization = { path = "../modules/kit_localization" }
+kit_preflight = { path = "../modules/kit_preflight" }
 kit_graphics.workspace = true
 kit_render.workspace = true
 kit_light.workspace = true

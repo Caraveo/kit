@@ -6,7 +6,7 @@ brings its manifest, settings schema and exporter, and Kit hosts them.
 
 With this Circuit enabled in a project:
 
-- **Export → Hook Manager…** finds Hooks in the Circuit API catalog and
+- **Project → Hook Manager…** finds Hooks in the Circuit API catalog and
   installs, updates and removes them for your user. Packages are verified
   (checksum and publisher signature, required for exporters) and installed
   atomically; nothing runs during installation.

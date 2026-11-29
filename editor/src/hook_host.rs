@@ -850,7 +850,8 @@ fn pill(ui: &mut egui::Ui, text: &str, color: Color32) {
 fn field_ui(ui: &mut egui::Ui, key: &str, f: &Field, settings: &mut toml::Table, focused: bool) -> bool {
     let mut changed = false;
     ui.horizontal(|ui| {
-        let label = RichText::new(&f.label).size(12.0).color(if focused { ACCENT() } else { LABEL() });
+        let label_text = if f.required { format!("{} *", f.label) } else { f.label.clone() };
+        let label = RichText::new(label_text).size(12.0).color(if focused { ACCENT() } else { LABEL() });
         ui.add_sized([150.0, 20.0], egui::Label::new(label).truncate());
         // Leave room for the ↗ link button (and its spacing) on every row.
         let width = (ui.available_width() - 44.0).max(80.0);
@@ -1058,7 +1059,12 @@ fn readiness_tab(ui: &mut egui::Ui, st: &mut HookPanel, site: &str) {
         for c in last.checks.iter().filter(|c| c.section == section) {
             ui.horizontal(|ui| {
                 pill(ui, &c.status.label(site), status_color(c.status));
-                ui.add(egui::Label::new(RichText::new(&c.label).size(12.0).color(TEXT())).truncate());
+                // Keep room for the Fix / Open buttons; the label truncates.
+                let reserve = if c.field.is_some() { 48.0 } else { 0.0 } + if c.url.is_some() { 80.0 } else { 0.0 };
+                ui.scope(|ui| {
+                    ui.set_max_width((ui.available_width() - reserve).max(40.0));
+                    ui.add(egui::Label::new(RichText::new(&c.label).size(12.0).color(TEXT())).truncate());
+                });
                 if let Some(field) = &c.field {
                     if ui.small_button("Fix").clicked() {
                         st.focus = Some(field.clone());
@@ -1553,6 +1559,7 @@ sleep 30
         ed.create_project(&root.path().join("project")).unwrap();
         let mut st = HookPanel::default();
         let ctx = egui::Context::default();
+        crate::theme::apply(&ctx);
         let long = "A very long readiness explanation that keeps going and going so it must wrap onto several lines instead of stretching the dialog sideways beyond its frame. ".repeat(3);
         for tab in [Tab::Settings, Tab::Readiness, Tab::History] {
             let mut width = 0.0;

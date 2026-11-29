@@ -10,6 +10,8 @@ use std::path::PathBuf;
 #[derive(Default)]
 pub struct ExportWizard {
     pub open: bool,
+    /// The dedicated Steam Hook window omits the generic platform picker.
+    pub steam_only: bool,
     pub platform: Option<&'static str>,
     /// Output folder chosen by the user (default: `<project>/export/<platform>`).
     pub folder: Option<PathBuf>,
@@ -43,6 +45,19 @@ impl ExportWizard {
         if self.platform.is_none() {
             self.platform = Some(crate::export::host());
         }
+        ed.last_export = None;
+    }
+
+    pub fn show_steam(&mut self, ed: &mut Editor) {
+        if ed.project.is_none() {
+            ed.notify("Open or create a project first (Project menu)");
+            return;
+        }
+        self.open = true;
+        self.steam_only = true;
+        self.platform = Some("steam");
+        self.refresh(ed);
+        self.refresh_key();
         ed.last_export = None;
     }
 
@@ -102,7 +117,7 @@ fn card(ui: &mut egui::Ui, platform: &Platform, a: Option<&Availability>, select
     let border = if selected { ACCENT() } else { CARD_BORDER() };
     painter.rect(
         rect,
-        CornerRadius::same(12),
+        CornerRadius::same(crate::theme::radius::PANEL),
         fill,
         Stroke::new(if selected { 1.6 } else { 1.0 }, border),
         egui::StrokeKind::Inside,
@@ -136,7 +151,7 @@ fn card(ui: &mut egui::Ui, platform: &Platform, a: Option<&Availability>, select
 pub struct WizardRequests {
     pub pick_folder: bool,
     pub import_key: bool,
-    pub open_hook_manager: bool,
+    pub open_steam: bool,
 }
 
 /// Draw the wizard.
@@ -147,11 +162,13 @@ pub fn window(ctx: &egui::Context, ed: &mut Editor, wiz: &mut ExportWizard) -> W
     let mut open = true;
     let mut pick_folder = false;
     let mut import_key = false;
-    let mut open_hook_manager = false;
+    let mut open_steam = false;
     let hook_manager = ed.project.as_ref().is_some_and(|p| crate::hooks::hook_manager_enabled(p.root()));
     let title = ed.project.as_ref().map(|p| p.config.project.title.clone()).unwrap_or_default();
-    egui::Window::new(RichText::new("Export").strong())
-        .id(Id::new("export_wizard"))
+    let window_title = if wiz.steam_only { "Steam export" } else { "Export" };
+    let window_id = if wiz.steam_only { "steam_export_wizard" } else { "export_wizard" };
+    egui::Window::new(RichText::new(window_title).strong())
+        .id(Id::new(window_id))
         .open(&mut open)
         .default_width(560.0)
         // Size to the content (the body scrolls when the screen is shorter).
@@ -164,7 +181,7 @@ pub fn window(ctx: &egui::Context, ed: &mut Editor, wiz: &mut ExportWizard) -> W
             Frame::new()
                 .fill(DIALOG_BG())
                 .stroke(Stroke::new(1.0, DIALOG_BORDER()))
-                .corner_radius(CornerRadius::same(15))
+                .corner_radius(CornerRadius::same(crate::theme::radius::DIALOG))
                 .inner_margin(Margin::same(20)),
         )
         .show(ctx, |ui| {
@@ -179,26 +196,19 @@ pub fn window(ctx: &egui::Context, ed: &mut Editor, wiz: &mut ExportWizard) -> W
                 .max_height((screen.height() - 90.0).max(200.0))
                 .show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.label(RichText::new(format!("Ship “{title}”")).size(18.0).strong().color(TEXT_STRONG()));
-                if hook_manager {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let r = ui.button("Hook Manager…").on_hover_text("Install platform Hooks such as Steam");
-                        crate::ui::mark_rect(ui, "open_hook_manager", r.rect);
-                        if r.clicked() {
-                            open_hook_manager = true;
-                        }
-                    });
-                }
+                let heading = if wiz.steam_only { "Steam export" } else { &format!("Ship “{title}”") };
+                ui.label(RichText::new(heading).size(18.0).strong().color(TEXT_STRONG()));
             });
-            ui.label(
-                RichText::new("Pick a platform. Kit writes a ready-to-run copy of your game, with every scene, model and script.")
-                    .size(12.0)
-                    .color(MUTED()),
-            );
+            let description = if wiz.steam_only {
+                "Configure, validate, package and publish your game through the installed Steam Hook."
+            } else {
+                "Pick a platform. Kit writes a ready-to-run copy of your game, with every scene, model and script."
+            };
+            ui.label(RichText::new(description).size(12.0).color(MUTED()));
             ui.add_space(10.0);
 
             // 1. Platform grid, grouped.
-            {
+            if !wiz.steam_only {
                 let rows: [(&str, &[Group]); 3] = [
                     ("DESKTOP", &[Group::Desktop]),
                     ("WEB & MOBILE", &[Group::Web, Group::Mobile]),
@@ -211,6 +221,10 @@ pub fn window(ctx: &egui::Context, ed: &mut Editor, wiz: &mut ExportWizard) -> W
                         for p in platforms().iter().filter(|p| groups.contains(&p.group)) {
                             let selected = wiz.platform == Some(p.id);
                             if card(ui, p, wiz.availability(p.id), selected).clicked() && !ed.exporting() {
+                                if p.id == "steam" && matches!(wiz.availability(p.id), Some(Availability::Hook(_))) {
+                                    open_steam = true;
+                                    return;
+                                }
                                 if wiz.platform != Some(p.id) {
                                     wiz.folder = None;
                                     ed.last_export = None;
@@ -283,22 +297,16 @@ pub fn window(ctx: &egui::Context, ed: &mut Editor, wiz: &mut ExportWizard) -> W
                                 crate::export::open_url(url);
                             }
                         }
-                        if hook_manager {
-                            let r = ui.button(format!("Get the {} Hook…", platform.name));
-                            crate::ui::mark_rect(ui, "get_platform_hook", r.rect);
-                            if r.clicked() {
-                                open_hook_manager = true;
-                            }
-                        }
                     });
-                    ui.label(
-                        RichText::new(format!(
-                            "Already approved? Install the {} hook from the platform's developer portal into hook/{}/ next to Kit, and this card turns Ready.",
-                            platform.name, platform.id
-                        ))
-                        .size(11.0)
-                        .color(MUTED()),
-                    );
+                    let hint = if hook_manager {
+                        format!("Already approved? Install the {} Hook from Project → Hook Manager, and this card turns Ready.", platform.name)
+                    } else {
+                        format!(
+                            "Already approved? Enable the Hook Manager Circuit (Project → Circuit Manager), then install the {} Hook from Project → Hook Manager.",
+                            platform.name
+                        )
+                    };
+                    ui.label(RichText::new(hint).size(11.0).color(MUTED()));
                 }
                 Some(Availability::Hook(external)) if external.protocol >= 1 => {
                     // The Hook supplies its own settings, readiness and stages.
@@ -398,7 +406,7 @@ pub fn window(ctx: &egui::Context, ed: &mut Editor, wiz: &mut ExportWizard) -> W
         wiz.hook.flush();
         wiz.open = false;
     }
-    WizardRequests { pick_folder, import_key, open_hook_manager }
+    WizardRequests { pick_folder, import_key, open_steam }
 }
 
 /// A platform's requirements, as a short list.

@@ -150,11 +150,7 @@ impl HookManager {
             }) {
                 Ok(b) => b,
                 Err(e) => {
-                    let why = if e.needs_sign_in() {
-                        "Your Kit sign-in is missing or expired. Sign in and try again.".to_owned()
-                    } else {
-                        e.message
-                    };
+                    let why = friendly(&e);
                     let _ = tx.send(Msg::Finished(Err(why)));
                     return;
                 }
@@ -174,6 +170,19 @@ impl HookManager {
             .map_err(|e| format!("{e:#}. Nothing was changed."));
             let _ = tx.send(Msg::Finished(r));
         });
+    }
+}
+
+/// A message for the developer that never names servers or addresses.
+fn friendly(e: &ApiError) -> String {
+    if e.needs_sign_in() {
+        "Your Kit sign-in is missing or expired. Sign in and try again.".into()
+    } else if e.status == 0 {
+        "Kit couldn't connect. Check your internet connection and try again.".into()
+    } else if e.status == 404 {
+        "That Hook isn't available right now.".into()
+    } else {
+        "Something went wrong on Kit's side. Try again in a moment.".into()
     }
 }
 
@@ -207,7 +216,7 @@ pub fn window(ctx: &egui::Context, ed: &mut Editor, hm: &mut HookManager) {
             Frame::new()
                 .fill(DIALOG_BG())
                 .stroke(Stroke::new(1.0, DIALOG_BORDER()))
-                .corner_radius(CornerRadius::same(15))
+                .corner_radius(CornerRadius::same(crate::theme::radius::DIALOG))
                 .inner_margin(Margin::same(18)),
         )
         .show(ctx, |ui| body(ui, ed, hm));
@@ -267,7 +276,7 @@ fn body(ui: &mut egui::Ui, ed: &mut Editor, hm: &mut HookManager) {
             });
         }
         Some(Err(e)) => {
-            ui.label(RichText::new(format!("Couldn't load the Hook catalog: {}", e.message)).size(12.0).color(WARN()));
+            ui.label(RichText::new(format!("Couldn't load Hooks. {}", friendly(e))).size(12.0).color(WARN()));
         }
         Some(Ok(list)) => rows.extend(list.iter().map(|h| (h.id.clone(), h.name.clone(), Some(h.clone())))),
     }
@@ -284,7 +293,7 @@ fn body(ui: &mut egui::Ui, ed: &mut Editor, hm: &mut HookManager) {
                     (Some(i), Some(latest)) if Version::parse(&latest.version).ok() > Version::parse(&i.manifest.version).ok() => {
                         format!("Update {}", latest.version)
                     }
-                    (Some(i), _) if i.receipt.is_none() => format!("{} · installed by hand", i.manifest.version),
+                    (Some(i), _) if i.receipt.is_none() => format!("{} · installed manually", i.manifest.version),
                     (Some(i), _) => format!("{} · installed", i.manifest.version),
                     (None, Some(latest)) => latest.version.clone(),
                     (None, None) => "No releases yet".into(),
@@ -413,7 +422,7 @@ fn detail(
                     hm.confirm_remove = Some(id.to_owned());
                 }
             } else {
-                ui.label(RichText::new(format!("Installed by hand in {}", i.dir.display())).size(10.5).color(MUTED()));
+                ui.label(RichText::new("Installed manually; remove it the same way.").size(10.5).color(MUTED()));
             }
         }
     });

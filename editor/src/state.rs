@@ -274,6 +274,7 @@ impl Editor {
         if self.playing {
             self.stop();
         }
+        kit_preflight::ensure_open(path)?;
         let project = Project::open(path)?;
         self.app = new_app(project.root().to_path_buf(), &project.config);
         self.scripts.clear();
