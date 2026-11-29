@@ -7,7 +7,7 @@ use crate::theme::*;
 use crate::widgets::{self, badge, dock_toggle, ghost, primary};
 use anyhow::Context;
 use egui::{Align, Align2, Color32, CornerRadius, Frame, Id, Key, Layout, Margin, RichText, Sense, Stroke, Ui, Vec2};
-use kit::ecs::Entity;
+use kit::ecs::{Entity, World};
 use kit::gamesys::{
     Camera, FogEmitter, FogKind, InterfaceAttachment, Light, MeshKind, Model, Projection, Script, Sprite,
 };
@@ -527,6 +527,7 @@ enum Action {
     ToggleCollapse(Entity),
     AttachSound(Entity, String),
     SaveFab(Entity),
+    SetEnabled(Entity, bool),
 }
 
 /// A sound asset being dragged from the Assets panel.
@@ -585,6 +586,7 @@ fn apply(ed: &mut Editor, st: &mut UiState, actions: Vec<Action>) {
                 ed.frame_selected();
             }
             Action::AttachSound(e, clip) => ed.attach_sound(e, &clip),
+            Action::SetEnabled(e, on) => set_entity_enabled(&mut ed.app.world, e, on),
             Action::ToggleCollapse(e) => {
                 if !st.collapsed.remove(&e) {
                     st.collapsed.insert(e);
@@ -2044,15 +2046,17 @@ fn tree_row(ui: &mut Ui, ed: &mut Editor, st: &UiState, row: &Row, actions: &mut
                 MUTED(),
             );
         }
+        // Disabled objects (or inside a disabled parent) are dimmed.
+        let fade = if kit::scene::is_active(ed.world(), e) { 1.0 } else { 0.45 };
         painter.text(
             egui::pos2(x0 + 20.0, cy),
             Align2::CENTER_CENTER,
             row.icon,
             egui::FontId::proportional(12.0),
-            if selected { ACCENT() } else { LABEL() },
+            (if selected { ACCENT() } else { LABEL() }).gamma_multiply(fade),
         );
         // Long names (imported models) end in "…" instead of spilling past the card.
-        let color = if selected { PRESSED_TEXT() } else { TEXT() };
+        let color = (if selected { PRESSED_TEXT() } else { TEXT() }).gamma_multiply(fade);
         let mut job =
             egui::text::LayoutJob::simple_singleline(row.name.clone(), egui::FontId::proportional(13.0), color);
         job.wrap = egui::text::TextWrapping::truncate_at_width((rect.right() - 8.0 - (x0 + 32.0)).max(10.0));
@@ -2092,6 +2096,11 @@ fn tree_row(ui: &mut Ui, ed: &mut Editor, st: &UiState, row: &Row, actions: &mut
     resp.context_menu(|ui| {
         if ui.button("Frame").clicked() {
             actions.push(Action::Frame(e));
+            ui.close();
+        }
+        let enabled = !ed.world().has::<kit::scene::Inactive>(e);
+        if ui.button(if enabled { "Disable object" } else { "Enable object" }).clicked() {
+            actions.push(Action::SetEnabled(e, !enabled));
             ui.close();
         }
         ui.add_enabled_ui(!ed.playing, |ui| {
@@ -2966,6 +2975,30 @@ fn texture_row(ui: &mut Ui, images: &[String], id: &str, tex: &mut String) {
     });
 }
 
+/// Is this component switched off on `e` (its inspector Disabled box)?
+pub(crate) fn feature_disabled(w: &World, e: Entity, feature: &str) -> bool {
+    kit::gamesys::feature_disabled(w, e, feature)
+}
+
+/// Write a component's Disabled box back (only when it changed).
+pub(crate) fn set_feature_disabled(w: &mut World, e: Entity, feature: &str, disabled: bool) {
+    if w.is_alive(e) && kit::gamesys::feature_disabled(w, e, feature) != disabled {
+        kit::gamesys::set_feature_disabled(w, e, feature, disabled);
+    }
+}
+
+/// The object's Enabled box: off stops it, its components and its children.
+pub(crate) fn set_entity_enabled(w: &mut World, e: Entity, enabled: bool) {
+    if !w.is_alive(e) || w.has::<kit::scene::Inactive>(e) != enabled {
+        return;
+    }
+    if enabled {
+        w.remove::<kit::scene::Inactive>(e);
+    } else {
+        w.insert(e, kit::scene::Inactive);
+    }
+}
+
 /// A collapsible component section with a remove button. Returns `false` when removed.
 pub(crate) fn section(
     ui: &mut Ui,
@@ -2975,17 +3008,33 @@ pub(crate) fn section(
     removable: bool,
     body: impl FnOnce(&mut Ui),
 ) -> bool {
-    section_opened(ui, id, title, icon, removable, true, body)
+    section_full(ui, id, title, icon, removable, true, None, body)
 }
 
-/// [`section`] that starts collapsed unless `default_open`.
-pub(crate) fn section_opened(
+/// A component section with a **Disabled** box in its header (off by
+/// default). `disabled` is read and written by the caller (see
+/// [`feature_disabled`] / [`set_feature_disabled`]).
+pub(crate) fn component_section(
+    ui: &mut Ui,
+    id: &str,
+    title: &str,
+    icon: &str,
+    removable: bool,
+    disabled: &mut bool,
+    body: impl FnOnce(&mut Ui),
+) -> bool {
+    section_full(ui, id, title, icon, removable, true, Some(disabled), body)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn section_full(
     ui: &mut Ui,
     id: &str,
     title: &str,
     icon: &str,
     removable: bool,
     default_open: bool,
+    mut disabled: Option<&mut bool>,
     body: impl FnOnce(&mut Ui),
 ) -> bool {
     let mut keep = true;
@@ -2994,20 +3043,41 @@ pub(crate) fn section_opened(
         Id::new(("section", id)),
         default_open,
     );
+    let off = disabled.as_deref().copied().unwrap_or(false);
+    let fade = if off { 0.45 } else { 1.0 };
     let header = state.show_header(ui, |ui| {
-        ui.label(RichText::new(icon).color(ACCENT()));
-        ui.label(RichText::new(title).strong().color(TEXT_STRONG()));
-        if removable {
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui
+        ui.label(RichText::new(icon).color(ACCENT().gamma_multiply(fade)));
+        let title_resp = ui.add(
+            egui::Label::new(RichText::new(title).strong().color(TEXT_STRONG().gamma_multiply(fade)))
+                .sense(Sense::click()),
+        );
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if removable
+                && ui
                     .add(egui::Button::new(RichText::new("✖").size(10.0).color(MUTED())).frame(false))
                     .on_hover_text("Remove component")
                     .clicked()
-                {
-                    keep = false;
+            {
+                keep = false;
+            }
+            if let Some(d) = disabled.as_deref_mut() {
+                ui.checkbox(d, RichText::new("Disabled").size(10.5).color(MUTED()))
+                    .on_hover_text("Switch this component off without removing it");
+            }
+        });
+        // Right-click the title: the same actions as the header buttons.
+        title_resp.context_menu(|ui| {
+            if let Some(d) = disabled.as_deref_mut() {
+                if ui.button(if *d { "Enable component" } else { "Disable component" }).clicked() {
+                    *d = !*d;
+                    ui.close();
                 }
-            });
-        }
+            }
+            if removable && ui.button("Remove component").clicked() {
+                keep = false;
+                ui.close();
+            }
+        });
     });
     header.body(|ui| {
         ui.add_space(2.0);
@@ -3294,7 +3364,13 @@ fn inspector(ui: &mut Ui, ed: &mut Editor, rig_tool: crate::rigg_mode::RigTool) 
                 return;
             }
             if crate::rigg_mode::available(ed) && crate::rigg_mode::target(ed) == Some(e) {
-                crate::rigg_mode::rig_section(ui, ed, e, |ui, body| section(ui, "rig", "Rig", "◇", true, body));
+                let mut off = feature_disabled(ed.world(), e, "Rig");
+                let mut keep = true;
+                crate::rigg_mode::rig_section(ui, ed, e, |ui, body| {
+                    keep = component_section(ui, "rig", "Rig", "◇", true, &mut off, body);
+                    keep
+                });
+                set_feature_disabled(&mut ed.app.world, e, "Rig", off && keep);
             } else if !ed.playing && crate::rigg_mode::rigging_candidate(ed) == Some(e) {
                 let create = ui.button("Create rig");
                 mark(ui, "create_rig", create.rect);
@@ -3333,14 +3409,32 @@ fn components(
     let interfaces = ed.assets_with(&["xui"]);
     {
         let w = &mut ed.app.world;
-        // Name
-        if let Some(mut name) = w.get_mut::<Name>(e) {
-            let r = ui.add(
-                egui::TextEdit::singleline(&mut name.0)
-                    .font(egui::FontId::proportional(15.0))
-                    .desired_width(f32::INFINITY),
-            );
-            mark(ui, "inspector_name", r.rect);
+        // Enabled (the whole object, its components and children) + Name
+        ui.horizontal(|ui| {
+            let mut enabled = !w.has::<kit::scene::Inactive>(e);
+            let r = ui
+                .checkbox(&mut enabled, "")
+                .on_hover_text("Enabled: switch the whole object, its components and its children on or off");
+            mark(ui, "inspector_enabled", r.rect);
+            if r.changed() {
+                set_entity_enabled(w, e, enabled);
+            }
+            if let Some(mut name) = w.get_mut::<Name>(e) {
+                // Fill the rest of the row (INFINITY here would widen the panel).
+                let width = ui.available_width();
+                let r = ui.add(
+                    egui::TextEdit::singleline(&mut name.0).font(egui::FontId::proportional(15.0)).desired_width(width),
+                );
+                mark(ui, "inspector_name", r.rect);
+            }
+        });
+        if !kit::scene::is_active(w, e) {
+            let why = if w.has::<kit::scene::Inactive>(e) {
+                "Disabled: this object, its components and its children are off."
+            } else {
+                "Off because a parent object is disabled."
+            };
+            ui.label(RichText::new(why).size(11.0).color(WARN()));
         }
         // Tags (Scene.FindTagged / Entity.HasTag), comma-separated.
         {
@@ -3403,7 +3497,8 @@ fn components(
 
         // Model
         if w.has::<Model>(e) {
-            let keep = section(ui, "model", "Model", "◆", true, |ui| {
+            let mut off = feature_disabled(w, e, "Model");
+            let keep = component_section(ui, "model", "Model", "◆", true, &mut off, |ui| {
                 let mut m = w.get_cloned::<Model>(e).unwrap();
                 ui.horizontal(|ui| {
                     ui.add_sized([62.0, 20.0], egui::Label::new(RichText::new("Mesh").size(12.0).color(LABEL())));
@@ -3488,6 +3583,7 @@ fn components(
                     *w.get_mut::<Model>(e).unwrap() = m;
                 }
             });
+            set_feature_disabled(w, e, "Model", off && keep);
             if !keep {
                 w.remove::<Model>(e);
             }
@@ -3495,7 +3591,8 @@ fn components(
 
         // Sprite
         if w.has::<Sprite>(e) {
-            let keep = section(ui, "sprite", "Sprite", "▣", true, |ui| {
+            let mut off = feature_disabled(w, e, "Sprite");
+            let keep = component_section(ui, "sprite", "Sprite", "▣", true, &mut off, |ui| {
                 let mut s = w.get_cloned::<Sprite>(e).unwrap();
                 let mut size = s.size.extend(0.0);
                 ui.horizontal(|ui| {
@@ -3517,6 +3614,7 @@ fn components(
                     *w.get_mut::<Sprite>(e).unwrap() = s;
                 }
             });
+            set_feature_disabled(w, e, "Sprite", off && keep);
             if !keep {
                 w.remove::<Sprite>(e);
             }
@@ -3525,7 +3623,8 @@ fn components(
         // Particle Emitter
         if w.has::<kit::gamesys::ParticleEmitter>(e) {
             let mut restart = false;
-            let keep = section(ui, "particles", "Particle Emitter", "✨", true, |ui| {
+            let mut off = feature_disabled(w, e, "Particles");
+            let keep = component_section(ui, "particles", "Particle Emitter", "✨", true, &mut off, |ui| {
                 let mut p = w.get_cloned::<kit::gamesys::ParticleEmitter>(e).unwrap();
                 particle_rows(ui, images, &mut p);
                 ui.horizontal(|ui| {
@@ -3548,6 +3647,7 @@ fn components(
                     *w.get_mut::<kit::gamesys::ParticleEmitter>(e).unwrap() = p;
                 }
             });
+            set_feature_disabled(w, e, "Particles", off && keep);
             if restart {
                 w.remove::<kit::particles::ParticleState>(e);
             }
@@ -3560,7 +3660,8 @@ fn components(
         // Fog Emitter
         if w.has::<FogEmitter>(e) {
             let mut restart = false;
-            let keep = section(ui, "fog", "Fog Emitter", "☁", true, |ui| {
+            let mut off = feature_disabled(w, e, "Fog");
+            let keep = component_section(ui, "fog", "Fog Emitter", "☁", true, &mut off, |ui| {
                 let mut fog = w.get_cloned::<FogEmitter>(e).unwrap();
                 fog_rows(ui, images, &mut fog);
                 ui.horizontal(|ui| {
@@ -3578,6 +3679,7 @@ fn components(
                     *w.get_mut::<FogEmitter>(e).unwrap() = fog;
                 }
             });
+            set_feature_disabled(w, e, "Fog", off && keep);
             if restart {
                 w.remove::<kit::fog::FogState>(e);
             }
@@ -3589,7 +3691,8 @@ fn components(
 
         // Camera
         if w.has::<Camera>(e) {
-            let keep = section(ui, "camera", "Camera", "🎥", true, |ui| {
+            let mut off = feature_disabled(w, e, "Camera");
+            let keep = component_section(ui, "camera", "Camera", "🎥", true, &mut off, |ui| {
                 let mut c = *w.get::<Camera>(e).unwrap();
                 let mut ortho = c.projection.is_orthographic();
                 ui.horizontal(|ui| {
@@ -3638,9 +3741,11 @@ fn components(
                     *w.get_mut::<Camera>(e).unwrap() = c;
                 }
             });
+            set_feature_disabled(w, e, "Camera", off && keep);
             let mut attached = w.get::<InterfaceAttachment>(e).map(|i| i.asset.clone()).unwrap_or_default();
             let before = attached.clone();
-            section(ui, "camera_interface", "Interface", "▤", false, |ui| {
+            let mut off = feature_disabled(w, e, "Interface");
+            component_section(ui, "camera_interface", "Interface", "▤", false, &mut off, |ui| {
                 ui.horizontal(|ui| {
                     ui.add_sized([62.0, 20.0], egui::Label::new(RichText::new("Asset").size(12.0).color(LABEL())));
                     egui::ComboBox::from_id_salt("camera_interface_asset")
@@ -3657,6 +3762,7 @@ fn components(
                     RichText::new("The interface renders over this camera in Game view.").size(11.0).color(MUTED()),
                 );
             });
+            set_feature_disabled(w, e, "Interface", off);
             if attached != before {
                 if attached.is_empty() {
                     w.remove::<InterfaceAttachment>(e);
@@ -3671,7 +3777,8 @@ fn components(
 
         // Light
         if w.has::<Light>(e) {
-            let keep = section(ui, "light", "Light", "☀", true, |ui| {
+            let mut off = feature_disabled(w, e, "Light");
+            let keep = component_section(ui, "light", "Light", "☀", true, &mut off, |ui| {
                 let mut l = *w.get::<Light>(e).unwrap();
                 use kit::gamesys::LightKind;
                 egui::ComboBox::from_id_salt("light_kind")
@@ -3734,6 +3841,7 @@ fn components(
                     *w.get_mut::<Light>(e).unwrap() = l;
                 }
             });
+            set_feature_disabled(w, e, "Light", off && keep);
             if !keep {
                 w.remove::<Light>(e);
             }
@@ -3741,11 +3849,13 @@ fn components(
 
         // Shadow participation of renderable objects.
         if w.has::<Model>(e) || w.has::<kit::gamesys::Terrain>(e) || w.has::<kit::gamesys::ShadowCaster>(e) {
-            let mut caster = kit::gamesys::shadow::shadow_caster(w, e);
+            let mut caster = w.get::<kit::gamesys::ShadowCaster>(e).map(|c| *c).unwrap_or_default();
             let before = caster;
             let had = w.has::<kit::gamesys::ShadowCaster>(e);
-            // Secondary settings: collapsed until opened.
-            let keep = section_opened(ui, "shadow_caster", "Shadows", "◐", had, false, |ui| {
+            let mut off = feature_disabled(w, e, "Shadows");
+            // Secondary settings: collapsed until opened. Only an added
+            // Shadows component can be disabled (without one, defaults apply).
+            let keep = section_full(ui, "shadow_caster", "Shadows", "◐", had, false, had.then_some(&mut off), |ui| {
                 ui.horizontal(|ui| {
                     label(ui, "Cast");
                     ui.checkbox(&mut caster.cast, "")
@@ -3772,12 +3882,14 @@ fn components(
             } else if caster != before {
                 w.insert(e, caster);
             }
+            set_feature_disabled(w, e, "Shadows", had && keep && off);
         }
 
         // Scene-wide shadow defaults.
         if let Some(mut settings) = w.get_cloned::<kit::gamesys::ShadowSettings>(e) {
             let before = settings;
-            let keep = section(ui, "shadow_settings", "Shadow Settings", "🌓", true, |ui| {
+            let mut off = feature_disabled(w, e, "ShadowSettings");
+            let keep = component_section(ui, "shadow_settings", "Shadow Settings", "🌓", true, &mut off, |ui| {
                 ui.horizontal(|ui| {
                     label(ui, "Technique");
                     egui::ComboBox::from_id_salt("scene_shadow_technique")
@@ -3813,6 +3925,7 @@ fn components(
                         .on_hover_text("Casters per light and view, nearest first");
                 });
             });
+            set_feature_disabled(w, e, "ShadowSettings", off && keep);
             if !keep {
                 w.remove::<kit::gamesys::ShadowSettings>(e);
             } else if settings != before {
@@ -4014,7 +4127,8 @@ fn slider(ui: &mut Ui, text: &str, value: &mut f32, range: std::ops::RangeInclus
 fn volume_section(ui: &mut Ui, ed: &mut Editor, e: Entity) {
     use kit::gamesys::{AoQuality, PostVolume, Tonemap, VolumeAffect, VolumeShape};
     let Some(mut v) = ed.world().get_cloned::<PostVolume>(e) else { return };
-    let keep = section(ui, "post_volume", "Post-Processing Volume", "✨", true, |ui| {
+    let mut off = feature_disabled(ed.world(), e, "PostVolume");
+    let keep = component_section(ui, "post_volume", "Post-Processing Volume", "✨", true, &mut off, |ui| {
         ui.horizontal(|ui| {
             label(ui, "Shape");
             for s in VolumeShape::ALL {
@@ -4118,6 +4232,7 @@ fn volume_section(ui: &mut Ui, ed: &mut Editor, e: Entity) {
             slider(ui, "Shadow density", &mut fx.fog.shadow_density, 0.0..=8.0);
         }
     });
+    set_feature_disabled(&mut ed.app.world, e, "PostVolume", off && keep);
     let w = &mut ed.app.world;
     if !keep {
         w.remove::<PostVolume>(e);
@@ -4135,7 +4250,8 @@ fn audio_section(ui: &mut Ui, ed: &mut Editor, e: Entity) {
     let playing = ed.playing && ed.world().try_resource::<AudioState>().is_some_and(|s| s.playing.contains(&e));
     let mut preview = None;
     let mut command = None;
-    let keep = section(ui, "audio", "Audio Source", "♪", true, |ui| {
+    let mut off = feature_disabled(ed.world(), e, "Audio");
+    let keep = component_section(ui, "audio", "Audio Source", "♪", true, &mut off, |ui| {
         ui.horizontal(|ui| {
             label(ui, "Sound");
             let name = |p: &str| p.rsplit('/').next().unwrap_or(p).to_owned();
@@ -4255,6 +4371,7 @@ fn audio_section(ui: &mut Ui, ed: &mut Editor, e: Entity) {
             });
         }
     });
+    set_feature_disabled(&mut ed.app.world, e, "Audio", off && keep);
     let w = &mut ed.app.world;
     if !keep {
         w.remove::<AudioSource>(e);
@@ -4283,7 +4400,8 @@ fn terrain_section(ui: &mut Ui, ed: &mut Editor, e: Entity) {
     let mut radius = ed.settings.brush_radius;
     let mut strength = ed.settings.brush_strength;
     let linked = crate::stitched_terrain::linked(ed.world(), e);
-    let keep = section(ui, "terrain", "Terrain", "⛰", true, |ui| {
+    let mut off = feature_disabled(ed.world(), e, "Terrain");
+    let keep = component_section(ui, "terrain", "Terrain", "⛰", true, &mut off, |ui| {
         ui.label(RichText::new("SCULPT").size(10.0).color(MUTED()));
         ui.horizontal_wrapped(|ui| {
             if ui.selectable_label(sculpt.is_none(), "Off").clicked() {
@@ -4385,6 +4503,7 @@ fn terrain_section(ui: &mut Ui, ed: &mut Editor, e: Entity) {
             ui.checkbox(&mut t.collide, "Collider").on_hover_text("Physics objects stand on it");
         });
     });
+    set_feature_disabled(&mut ed.app.world, e, "Terrain", off && keep);
     ui.ctx().data_mut(|d| d.insert_temp(gen_id, (seed, height, rough)));
     ed.settings.sculpt = sculpt;
     ed.settings.brush_radius = radius;
@@ -4408,7 +4527,8 @@ fn physics_sections(ui: &mut Ui, ed: &mut Editor, e: Entity) {
     let mesh = ed.world().get::<Model>(e).map(|m| m.mesh);
 
     if let Some(mut c) = ed.world().get_cloned::<Collider>(e) {
-        let keep = section(ui, "collider", "Collider", "⬚", true, |ui| {
+        let mut off = feature_disabled(ed.world(), e, "Collider");
+        let keep = component_section(ui, "collider", "Collider", "⬚", true, &mut off, |ui| {
             ui.horizontal(|ui| {
                 label(ui, "Shape");
                 egui::ComboBox::from_id_salt("collider_shape").selected_text(c.shape.label()).show_ui(ui, |ui| {
@@ -4460,6 +4580,7 @@ fn physics_sections(ui: &mut Ui, ed: &mut Editor, e: Entity) {
                 ui.checkbox(&mut c.trigger, "Trigger").on_hover_text("Reports overlaps (OnTrigger) but does not block");
             });
         });
+        set_feature_disabled(&mut ed.app.world, e, "Collider", off && keep);
         if keep && !ed.world().has::<RigidBody>(e) {
             ui.horizontal(|ui| {
                 ui.add_space(66.0);
@@ -4484,7 +4605,8 @@ fn physics_sections(ui: &mut Ui, ed: &mut Editor, e: Entity) {
             None
         };
         let mut open_settings = false;
-        let keep = section(ui, "rigid_body", "Physics", "⚛", true, |ui| {
+        let mut off = feature_disabled(ed.world(), e, "Physics");
+        let keep = component_section(ui, "rigid_body", "Physics", "⚛", true, &mut off, |ui| {
             ui.horizontal(|ui| {
                 label(ui, "Type");
                 for k in BodyKind::ALL {
@@ -4533,6 +4655,7 @@ fn physics_sections(ui: &mut Ui, ed: &mut Editor, e: Entity) {
                 }
             });
         });
+        set_feature_disabled(&mut ed.app.world, e, "Physics", off && keep);
         if open_settings {
             ed.request_settings = true;
         }
@@ -4545,7 +4668,8 @@ fn physics_sections(ui: &mut Ui, ed: &mut Editor, e: Entity) {
 
     if let Some(mut p) = ed.world().get_cloned::<PathFollow>(e) {
         let mut sketch = false;
-        let keep = section(ui, "path", "Path", "✏", true, |ui| {
+        let mut off = feature_disabled(ed.world(), e, "Path");
+        let keep = component_section(ui, "path", "Path", "✏", true, &mut off, |ui| {
             ui.horizontal(|ui| {
                 label(ui, "Points");
                 ui.label(RichText::new(format!("{}", p.points.len())).color(TEXT_STRONG()));
@@ -4579,6 +4703,7 @@ fn physics_sections(ui: &mut Ui, ed: &mut Editor, e: Entity) {
                     .color(MUTED()),
             );
         });
+        set_feature_disabled(&mut ed.app.world, e, "Path", off && keep);
         if sketch {
             ed.settings.canvas = true;
         }
@@ -4595,7 +4720,8 @@ fn script_section(ui: &mut Ui, ed: &mut Editor, e: Entity) {
     let scripts = ed.assets_with(&["x"]);
     let mut open = None;
     let mut create = false;
-    let keep = section(ui, "script", "Script", "✏", true, |ui| {
+    let mut off = feature_disabled(ed.world(), e, "Script");
+    let keep = component_section(ui, "script", "Script", "✏", true, &mut off, |ui| {
         ui.horizontal(|ui| {
             ui.add_sized([62.0, 20.0], egui::Label::new(RichText::new("File").size(12.0).color(LABEL())));
             let shown = if s.path.is_empty() { "None".to_string() } else { s.path.clone() };
@@ -4723,6 +4849,7 @@ fn script_section(ui: &mut Ui, ed: &mut Editor, e: Entity) {
             }
         }
     });
+    set_feature_disabled(&mut ed.app.world, e, "Script", off && keep);
     if !keep {
         ed.app.world.remove::<Script>(e);
         return;
@@ -4744,7 +4871,8 @@ fn script_section(ui: &mut Ui, ed: &mut Editor, e: Entity) {
 fn diagram_section(ui: &mut Ui, ed: &mut Editor, e: Entity) {
     let Some(mut d) = ed.world().get_cloned::<kit::gamesys::Diagram>(e) else { return };
     let graphs = ed.assets_with(&["kdiagram"]);
-    let keep = section(ui, "diagram", "Diagram", "◫", true, |ui| {
+    let mut off = feature_disabled(ed.world(), e, "Diagram");
+    let keep = component_section(ui, "diagram", "Diagram", "◫", true, &mut off, |ui| {
         ui.horizontal(|ui| {
             ui.add_sized([62.0, 20.0], egui::Label::new(RichText::new("Graph").size(12.0).color(LABEL())));
             let shown = if d.graph.is_empty() { "None".to_string() } else { d.graph.clone() };
@@ -4766,6 +4894,7 @@ fn diagram_section(ui: &mut Ui, ed: &mut Editor, e: Entity) {
             }
         });
     });
+    set_feature_disabled(&mut ed.app.world, e, "Diagram", off && keep);
     if !keep {
         ed.app.world.remove::<kit::gamesys::Diagram>(e);
     } else if ed.world().get::<kit::gamesys::Diagram>(e).is_some_and(|cur| *cur != d) {

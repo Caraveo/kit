@@ -363,7 +363,7 @@ pub fn draw_list<'a>(world: &World, view: &View, imported: impl Fn(&str) -> Opti
     let deformed = world.try_resource::<Deformed>();
     let deformed = deformed.as_deref();
     if let Some(models) = world.storage::<Model>() {
-        for (e, model) in models.iter().filter(|(e, model)| model.visible && kit_scene::is_active(world, *e)) {
+        for (e, model) in models.iter().filter(|(e, model)| model.visible && kit_gamesys::component_enabled(world, *e, "Model")) {
             let Some(transform) = world.get::<GlobalTransform>(e).map(|g| g.0) else { continue };
             let selected = view.selected.contains(&e) as u32 as f32;
             let ghost = view.ghosts.contains(&e);
@@ -451,7 +451,7 @@ pub fn draw_list<'a>(world: &World, view: &View, imported: impl Fn(&str) -> Opti
         }
     }
     if let Some(terrains) = world.storage::<Terrain>() {
-        for (e, _) in terrains.iter().filter(|(e, _)| kit_scene::is_active(world, *e)) {
+        for (e, _) in terrains.iter().filter(|(e, _)| kit_gamesys::component_enabled(world, *e, "Terrain")) {
             let Some(g) = world.get::<GlobalTransform>(e).map(|g| g.0) else { continue };
             let sel = view.selected.contains(&e) as u32 as f32;
             list.terrains.push(TerrainDraw {
@@ -461,7 +461,7 @@ pub fn draw_list<'a>(world: &World, view: &View, imported: impl Fn(&str) -> Opti
         }
     }
     if let Some(sprites) = world.storage::<Sprite>() {
-        for (e, sprite) in sprites.iter().filter(|(e, sprite)| sprite.visible && kit_scene::is_active(world, *e)) {
+        for (e, sprite) in sprites.iter().filter(|(e, sprite)| sprite.visible && kit_gamesys::component_enabled(world, *e, "Sprite")) {
             let Some(g) = world.get::<GlobalTransform>(e) else { continue };
             let selected = view.selected.contains(&e) as u32 as f32;
             let item = DrawItem {
@@ -576,7 +576,7 @@ pub fn shadow_casters<'a>(world: &World, imported: impl Fn(&str) -> Option<&'a I
     let deformed = world.try_resource::<Deformed>();
     let deformed = deformed.as_deref();
     if let Some(models) = world.storage::<Model>() {
-        for (e, model) in models.iter().filter(|(e, model)| model.visible && kit_scene::is_active(world, *e)) {
+        for (e, model) in models.iter().filter(|(e, model)| model.visible && kit_gamesys::component_enabled(world, *e, "Model")) {
             let caster = kit_gamesys::shadow::shadow_caster(world, e);
             let layers = caster.caster_layers();
             if layers == 0 {
@@ -649,7 +649,7 @@ pub fn shadow_casters<'a>(world: &World, imported: impl Fn(&str) -> Option<&'a I
         }
     }
     if let Some(terrains) = world.storage::<Terrain>() {
-        for (e, _) in terrains.iter().filter(|(e, _)| kit_scene::is_active(world, *e)) {
+        for (e, _) in terrains.iter().filter(|(e, _)| kit_gamesys::component_enabled(world, *e, "Terrain")) {
             let layers = kit_gamesys::shadow::shadow_caster(world, e).caster_layers();
             let Some(g) = world.get::<GlobalTransform>(e).map(|g| g.0) else { continue };
             if layers != 0 && g.is_finite() {
@@ -669,7 +669,7 @@ fn fog_items(world: &World, view: &View, blended: &mut Vec<(f32, DrawItem)>) {
     let (_, face, _) = view.view.inverse().to_scale_rotation_translation();
     for (e, state) in states.iter() {
         let Some(emitter) = emitters.get(e) else { continue };
-        if state.clouds.is_empty() || !kit_scene::is_active(world, e) {
+        if state.clouds.is_empty() || !kit_gamesys::component_enabled(world, e, "Fog") {
             continue;
         }
         let mut color = srgb_to_linear(emitter.color);
@@ -732,7 +732,7 @@ fn particle_items(world: &World, view: &View, blended: &mut Vec<(f32, DrawItem)>
     let (_, face, _) = view.view.inverse().to_scale_rotation_translation();
     for (e, state) in states.iter() {
         let Some(emitter) = emitters.get(e) else { continue };
-        if state.particles.is_empty() || !kit_scene::is_active(world, e) {
+        if state.particles.is_empty() || !kit_gamesys::component_enabled(world, e, "Particles") {
             continue;
         }
         let size = Vec3::splat(emitter.size.max(0.0));

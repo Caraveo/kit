@@ -71,6 +71,10 @@ fn enabled_in_lock(text: &str) -> bool {
 }
 
 fn read<T: for<'de> Deserialize<'de>>(world: &World, e: Entity) -> Option<T> {
+    // A disabled object or Sky component is ignored.
+    if !kit_gamesys::component_enabled(world, e, COMPONENT) {
+        return None;
+    }
     world.get::<ExtraData>(e)?.0.get(COMPONENT).cloned().and_then(|v| serde_json::from_value(v).ok())
 }
 

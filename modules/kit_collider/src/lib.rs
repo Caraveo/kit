@@ -196,12 +196,20 @@ impl CollisionWorld {
 
     /// Bring the collision world in line with the ECS.
     pub fn sync(&mut self, world: &World) {
-        let mut live: HashSet<Entity> = world.query::<(Collider,)>().into_iter().collect();
+        // Disabled objects, Colliders and Terrains (inspector or script) don't collide.
+        let mut live: HashSet<Entity> = world
+            .query::<(Collider,)>()
+            .into_iter()
+            .filter(|&e| kit_gamesys::component_enabled(world, e, "Collider"))
+            .collect();
         if let Some(terrains) = world.storage::<Terrain>() {
-            live.extend(terrains.iter().filter(|(_, t)| t.collide).map(|(e, _)| e));
+            live.extend(
+                terrains
+                    .iter()
+                    .filter(|(e, t)| t.collide && kit_gamesys::component_enabled(world, *e, "Terrain"))
+                    .map(|(e, _)| e),
+            );
         }
-        // Switched off by a script: inactive objects and disabled colliders.
-        live.retain(|&e| kit_scene::is_active(world, e) && !kit_gamesys::feature_disabled(world, e, "Collider"));
         let stale: Vec<Entity> = self.entries.keys().filter(|e| !live.contains(e)).copied().collect();
         for e in stale {
             self.remove(e);

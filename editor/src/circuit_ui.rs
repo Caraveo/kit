@@ -103,7 +103,9 @@ pub fn inspector_sections(ui: &mut Ui, ed: &mut Editor, e: Entity) {
         for c in &m.components {
             let Some(Value::Object(values)) = extra.0.get_mut(&c.id) else { continue };
             let mut edit = false;
-            let keep = crate::ui::section(ui, &format!("circuit_{}", c.id), &c.name, "⚡", true, |ui| {
+            let mut off = crate::ui::feature_disabled(ed.world(), e, &c.id);
+            let section_id = format!("circuit_{}", c.id);
+            let keep = crate::ui::component_section(ui, &section_id, &c.name, "⚡", true, &mut off, |ui| {
                 if !c.description.is_empty() {
                     ui.label(RichText::new(&c.description).size(11.0).color(MUTED()));
                 }
@@ -121,6 +123,7 @@ pub fn inspector_sections(ui: &mut Ui, ed: &mut Editor, e: Entity) {
                 ui.label(RichText::new(format!("From the {} Circuit", m.circuit.name)).size(10.5).color(MUTED()));
             });
             changed |= edit;
+            crate::ui::set_feature_disabled(&mut ed.app.world, e, &c.id, off && keep);
             if !keep {
                 extra.0.remove(&c.id);
                 changed = true;

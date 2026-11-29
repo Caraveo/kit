@@ -125,7 +125,7 @@ fn find_owner(world: &World) -> Option<(Entity, Settings)> {
     world
         .query::<(ExtraData, Transform)>()
         .into_iter()
-        .filter(|e| kit_scene::is_active(world, *e))
+        .filter(|e| kit_gamesys::component_enabled(world, *e, "voxel_world"))
         .find_map(|e| Some((e, read_world(world.get::<ExtraData>(e)?.0.get("voxel_world")?)?)))
 }
 

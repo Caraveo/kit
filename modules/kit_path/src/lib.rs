@@ -124,6 +124,9 @@ pub fn follow_paths(world: &mut World) {
     }
     kit_scene::propagate_transforms(world);
     for e in world.query::<(PathFollow,)>() {
+        if !kit_gamesys::component_enabled(world, e, "Path") {
+            continue;
+        }
         let mut path = world.get_cloned::<PathFollow>(e).unwrap();
         if path.points.is_empty() {
             continue;

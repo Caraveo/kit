@@ -409,7 +409,16 @@ pub fn deform_rigs(world: &mut World) {
     let res = world.try_resource::<Resources>().map(|r| r.clone());
     let rigs: Vec<(Entity, Rig, Model)> = world
         .storage::<Rig>()
-        .map(|s| s.iter().filter_map(|(e, r)| Some((e, r.clone(), world.get_cloned::<Model>(e)?))).collect())
+        .map(|s| {
+            s.iter()
+                .filter_map(|(e, r)| {
+                    let mut r = r.clone();
+                    // A disabled object or Rig component deforms nothing.
+                    r.enabled &= kit_gamesys::component_enabled(world, e, "Rig");
+                    Some((e, r, world.get_cloned::<Model>(e)?))
+                })
+                .collect()
+        })
         .unwrap_or_default();
     let mut deformed = world.remove_resource::<Deformed>().unwrap_or_default();
     // Rigs that went away (or were turned off): back to the plain mesh. Only

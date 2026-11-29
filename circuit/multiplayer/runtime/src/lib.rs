@@ -491,6 +491,10 @@ fn send(world: &mut World) {
         if mp.locals.contains_key(&e) || clones.contains(&e) {
             continue;
         }
+        // Disabled objects or Realtime components don't join the session.
+        if !kit_gamesys::component_enabled(world, e, "realtime") {
+            continue;
+        }
         let Some(cfg) = world.get::<ExtraData>(e).and_then(|x| RealtimeSync::from_extra(&x.0)) else { continue };
         let name = world.get::<kit_scene::Name>(e).map(|n| n.0.clone()).unwrap_or_default();
         let kind = format!("{}:{name}", if cfg.per_player { "player" } else { "scene" });

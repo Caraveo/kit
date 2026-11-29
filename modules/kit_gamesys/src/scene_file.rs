@@ -22,6 +22,15 @@ pub struct EntityData {
     pub name: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parent: Option<u32>,
+    /// `Some(false)` when the object is switched off (the inspector's Enabled
+    /// box): it and everything inside it stop drawing, colliding and running.
+    /// Left out when enabled, so older scenes read the same.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
+    /// Components switched off on this object (the inspector's Disabled box),
+    /// by feature name: `Model`, `Light`, `Script`, a Circuit component's key...
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub disabled: Vec<String>,
     pub transform: Transform,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub camera: Option<Camera>,
@@ -106,6 +115,8 @@ fn entity_data(world: &World, e: Entity, id: u32, parent: Option<u32>) -> Entity
         id,
         name: world.get::<Name>(e).map(|n| n.0.clone()).unwrap_or_default(),
         parent,
+        enabled: world.has::<kit_scene::Inactive>(e).then_some(false),
+        disabled: world.get::<crate::DisabledFeatures>(e).map(|d| d.0.clone()).unwrap_or_default(),
         transform: world.get_cloned::<Transform>(e).unwrap_or_default(),
         camera: world.get_cloned::<Camera>(e),
         interface: world.get_cloned::<InterfaceAttachment>(e),
@@ -230,6 +241,12 @@ pub fn load_scene(world: &mut World, scene: &SceneFile) -> Result<Vec<Entity>> {
         }
         if !d.tags.is_empty() {
             world.insert(e, crate::Tags(d.tags.clone()));
+        }
+        if d.enabled == Some(false) {
+            world.insert(e, kit_scene::Inactive);
+        }
+        if !d.disabled.is_empty() {
+            world.insert(e, crate::DisabledFeatures(d.disabled.clone()));
         }
         if !d.extra.is_empty() {
             world.insert(e, ExtraData(d.extra.clone()));
@@ -370,5 +387,34 @@ mod tests {
         let s =
             SceneFile::from_json(r#"{"version":1,"entities":[{"id":0,"name":"x","model":{"mesh":"Torus"}}]}"#).unwrap();
         assert_eq!(s.entities[0].model.as_ref().unwrap().color, Model::default().color);
+    }
+
+    #[test]
+    fn enabled_and_disabled_components_round_trip_and_stay_out_of_old_scenes() {
+        let mut w = World::new();
+        let a = kit_scene::spawn_node(&mut w, "a", Transform::default());
+        let b = kit_scene::spawn_node(&mut w, "b", Transform::default());
+        kit_scene::set_parent(&mut w, b, a);
+        let plain = save_scene(&w).to_json();
+        assert!(!plain.contains("\"enabled\"") && !plain.contains("\"disabled\""), "nothing written by default");
+
+        w.insert(a, kit_scene::Inactive);
+        crate::set_feature_disabled(&mut w, b, "Light", true);
+        crate::set_feature_disabled(&mut w, b, "Audio", true);
+        assert!(!kit_scene::is_active(&w, b), "a disabled parent switches its children off");
+        assert!(!crate::component_enabled(&w, b, "Model"));
+        let text = save_scene(&w).to_json();
+
+        let mut w2 = World::new();
+        let spawned = load_scene(&mut w2, &SceneFile::from_json(&text).unwrap()).unwrap();
+        assert!(w2.has::<kit_scene::Inactive>(spawned[0]));
+        assert!(!w2.has::<kit_scene::Inactive>(spawned[1]));
+        assert!(crate::feature_disabled(&w2, spawned[1], "light"));
+        w2.remove::<kit_scene::Inactive>(spawned[0]);
+        assert!(crate::component_enabled(&w2, spawned[1], "Model"));
+        assert!(!crate::component_enabled(&w2, spawned[1], "Audio"));
+        crate::set_feature_disabled(&mut w2, spawned[1], "Light", false);
+        crate::set_feature_disabled(&mut w2, spawned[1], "Audio", false);
+        assert!(!w2.has::<crate::DisabledFeatures>(spawned[1]), "an empty list is removed");
     }
 }

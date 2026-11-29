@@ -230,7 +230,10 @@ pub fn update_ui(world: &mut World) {
     }
     let camera = kit_gamesys::active_camera(world);
     let asset =
-        camera.and_then(|c| world.get::<InterfaceAttachment>(c).map(|a| a.asset.clone())).filter(|a| !a.is_empty());
+        camera
+            .filter(|c| kit_gamesys::component_enabled(world, *c, "Interface"))
+            .and_then(|c| world.get::<InterfaceAttachment>(c).map(|a| a.asset.clone()))
+            .filter(|a| !a.is_empty());
     // A cinematic's letterbox, fade and caption draw even without an interface.
     let overlay = world.try_resource::<kit_gamesys::CinematicOverlay>().filter(|o| o.is_visible()).map(|o| o.clone());
     if asset.is_none() && overlay.is_none() {

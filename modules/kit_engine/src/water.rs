@@ -68,6 +68,7 @@ fn update(world: &mut World) {
         world
             .query::<(ExtraData, Transform)>()
             .into_iter()
+            .filter(|e| kit_gamesys::component_enabled(world, *e, "water"))
             .filter_map(|e| Some((e, read(world.get::<ExtraData>(e)?.0.get("water")?)?)))
             .collect()
     } else {

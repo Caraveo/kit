@@ -791,6 +791,7 @@ fn sync(rt: &mut DiagramRuntime, world: &World, gd: &GameData) {
     let order = scene_order(world);
     let wanted: Vec<(Entity, String)> = order
         .iter()
+        .filter(|e| kit_gamesys::component_enabled(world, **e, "Diagram"))
         .filter_map(|e| world.get::<Diagram>(*e).map(|d| (*e, d.graph.clone())))
         .filter(|(_, p)| !p.trim().is_empty())
         .collect();

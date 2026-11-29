@@ -77,7 +77,7 @@ pub fn pick(world: &World, ray: &Ray) -> Option<Entity> {
     };
     if let Some(models) = world.storage::<Model>() {
         for (e, m) in models.iter() {
-            if !m.visible {
+            if !m.visible || !kit_gamesys::component_enabled(world, e, "Model") {
                 continue;
             }
             let Some(g) = world.get::<GlobalTransform>(e).map(|g| g.0) else { continue };
@@ -107,7 +107,7 @@ pub fn pick(world: &World, ray: &Ray) -> Option<Entity> {
     }
     if let Some(sprites) = world.storage::<Sprite>() {
         for (e, s) in sprites.iter() {
-            if !s.visible {
+            if !s.visible || !kit_gamesys::component_enabled(world, e, "Sprite") {
                 continue;
             }
             let Some(g) = world.get::<GlobalTransform>(e).map(|g| g.0) else { continue };
@@ -131,6 +131,9 @@ pub fn pick(world: &World, ray: &Ray) -> Option<Entity> {
     }
     if let Some(terrains) = world.storage::<Terrain>() {
         for (e, t) in terrains.iter() {
+            if !kit_gamesys::component_enabled(world, e, "Terrain") {
+                continue;
+            }
             if let Some((dist, _)) = terrain_hit(world, e, t, ray) {
                 consider(dist, e);
             }

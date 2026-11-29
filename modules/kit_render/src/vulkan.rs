@@ -1132,7 +1132,7 @@ impl Renderer {
             transforms.push(instance_transform(glam::Mat4::IDENTITY));
         }
         if let Some(terrains) = world.storage::<Terrain>() {
-            for (entity, _) in terrains.iter().filter(|(entity, _)| kit_scene::is_active(world, *entity)) {
+            for (entity, _) in terrains.iter().filter(|(entity, _)| kit_gamesys::component_enabled(world, *entity, "Terrain")) {
                 let Some((_, mesh)) = self.terrains.get(&entity) else { continue };
                 if mesh.count < 3 || mesh.vertices_count == 0 {
                     continue;

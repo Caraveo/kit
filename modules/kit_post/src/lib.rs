@@ -244,6 +244,7 @@ pub fn gather(world: &World) -> Vec<(PostVolume, Mat4, usize)> {
     }
     let mut out: Vec<(PostVolume, Mat4, usize)> = storage
         .iter()
+        .filter(|(e, _)| kit_gamesys::component_enabled(world, *e, "PostVolume"))
         .map(|(e, v)| {
             let m = world.get::<GlobalTransform>(e).map(|g| g.0).unwrap_or(Mat4::IDENTITY);
             let i = order.iter().position(|o| *o == e).unwrap_or(usize::MAX);

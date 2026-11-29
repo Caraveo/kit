@@ -362,17 +362,38 @@ pub fn active_camera(world: &kit_ecs::World) -> Option<kit_ecs::Entity> {
     for root in kit_scene::roots(world) {
         order.extend(kit_scene::descendants_and_self(world, root));
     }
-    order.into_iter().find(|e| cams.get(*e).is_some_and(|c| c.active))
+    order.into_iter().find(|e| cams.get(*e).is_some_and(|c| c.active) && component_enabled(world, *e, "Camera"))
 }
 
-/// Features (components) a script switched off with `feature.Enabled: FALSE`
-/// (those without a switch of their own, unlike Model and Sprite visibility).
+/// Components switched off on an object, by feature name: from the
+/// inspector's Disabled box (saved with the scene) or a script's
+/// `feature.Enabled: FALSE`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct DisabledFeatures(pub Vec<String>);
 
-/// Has a script switched this feature off on `e`?
+/// Is this feature switched off on `e` itself?
 pub fn feature_disabled(world: &kit_ecs::World, e: kit_ecs::Entity, feature: &str) -> bool {
     world.get::<DisabledFeatures>(e).is_some_and(|d| d.0.iter().any(|f| f.eq_ignore_ascii_case(feature)))
+}
+
+/// Should this component of `e` run? The object (and every parent) must be
+/// enabled, and the component itself not disabled.
+pub fn component_enabled(world: &kit_ecs::World, e: kit_ecs::Entity, feature: &str) -> bool {
+    kit_scene::is_active(world, e) && !feature_disabled(world, e, feature)
+}
+
+/// Switch a component of `e` on or off (removes the list when it empties).
+pub fn set_feature_disabled(world: &mut kit_ecs::World, e: kit_ecs::Entity, feature: &str, disabled: bool) {
+    let mut list = world.get::<DisabledFeatures>(e).map(|d| d.0.clone()).unwrap_or_default();
+    list.retain(|f| !f.eq_ignore_ascii_case(feature));
+    if disabled {
+        list.push(feature.to_owned());
+    }
+    if list.is_empty() {
+        world.remove::<DisabledFeatures>(e);
+    } else {
+        world.insert(e, DisabledFeatures(list));
+    }
 }
 
 /// Labels for finding groups of objects (`Scene.FindTagged("Enemy")`), saved

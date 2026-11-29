@@ -196,7 +196,9 @@ pub fn update_audio(world: &mut World) {
             }
         }
         for e in world.query::<(AudioSource,)>() {
-            if world.get::<AudioSource>(e).is_some_and(|s| s.play_on_start) {
+            if world.get::<AudioSource>(e).is_some_and(|s| s.play_on_start)
+                && kit_gamesys::component_enabled(world, e, "Audio")
+            {
                 play_entity(world, &mut audio, e, l);
             }
         }
@@ -204,7 +206,10 @@ pub fn update_audio(world: &mut World) {
     let commands = world.try_resource_mut::<AudioCommands>().map(|mut c| std::mem::take(&mut c.0)).unwrap_or_default();
     for cmd in commands {
         match cmd {
-            AudioCommand::Play(e) => play_entity(world, &mut audio, e, l),
+            AudioCommand::Play(e) if kit_gamesys::component_enabled(world, e, "Audio") => {
+                play_entity(world, &mut audio, e, l)
+            }
+            AudioCommand::Play(_) => {}
             AudioCommand::Stop(e) => {
                 if let Some(id) = audio.voices.remove(&e) {
                     audio.mixer.lock().unwrap().stop(id);
@@ -244,7 +249,8 @@ pub fn update_audio(world: &mut World) {
             return false;
         }
         match world.get::<AudioSource>(*e) {
-            Some(source) if world.is_alive(*e) => {
+            // Disabling the object or its Audio Source stops its sound.
+            Some(source) if world.is_alive(*e) && kit_gamesys::component_enabled(world, *e, "Audio") => {
                 let pos = world.get::<GlobalTransform>(*e).map(|g| g.0.w_axis.truncate()).unwrap_or_default();
                 let (gain, pan) = mix_params(&source, pos, l);
                 m.set(*id, gain, pan, source.pitch, source.looping);

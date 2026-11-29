@@ -64,7 +64,7 @@ fn terrain_response(world: &World, position: Vec3, radius: f32) -> (Vec3, f32) {
     let mut fade: f32 = 1.0;
     let Some(terrains) = world.storage::<Terrain>() else { return (push, fade) };
     for (entity, terrain) in terrains.iter() {
-        if !terrain.collide || !kit_scene::is_active(world, entity) {
+        if !terrain.collide || !kit_gamesys::component_enabled(world, entity, "Terrain") {
             continue;
         }
         let Some(transform) = world.get::<GlobalTransform>(entity).map(|g| g.0) else { continue };
@@ -124,7 +124,7 @@ pub fn simulate(world: &mut World, dt: f32) {
     let mut budget = MAX_TOTAL.saturating_sub(total(world));
     for e in emitters {
         let Some(emitter) = world.get_cloned::<FogEmitter>(e) else { continue };
-        let active = emitter.enabled && kit_scene::is_active(world, e);
+        let active = emitter.enabled && kit_gamesys::component_enabled(world, e, "Fog");
         if !active {
             if let Some(state) = world.remove::<FogState>(e) {
                 budget += state.clouds.len();

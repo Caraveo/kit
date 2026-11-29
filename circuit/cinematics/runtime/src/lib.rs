@@ -112,6 +112,10 @@ impl Default for ShotSettings {
 }
 
 fn read<T: for<'de> Deserialize<'de>>(world: &World, e: Entity, key: &str) -> Option<T> {
+    // A disabled object or component is ignored.
+    if !kit_gamesys::component_enabled(world, e, key) {
+        return None;
+    }
     world.get::<ExtraData>(e).and_then(|x| x.0.get(key).cloned()).and_then(|v| serde_json::from_value(v).ok())
 }
 

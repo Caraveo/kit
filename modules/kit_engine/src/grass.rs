@@ -206,6 +206,7 @@ fn update(world: &mut World) {
         world
             .query::<(ExtraData,)>()
             .into_iter()
+            .filter(|e| kit_gamesys::component_enabled(world, *e, "grass"))
             .filter_map(|e| {
                 let extra = world.get::<ExtraData>(e)?;
                 Some((e, (Settings::read(extra.0.get("grass")?)?, Surface::on(world, e))))

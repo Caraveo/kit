@@ -2246,3 +2246,47 @@ fn particle_emitter_from_add_component_previews_plays_and_saves() {
     h.ed.app.update(1.0 / 60.0);
     assert!(h.ed.world().get::<kit::particles::ParticleState>(back).is_some(), "preview resumes");
 }
+
+#[test]
+fn enabled_box_and_component_disabled_box_switch_things_off_and_save() {
+    let mut h = Harness::new("enable_toggles");
+    let cube = kit::scene::find_by_name(h.ed.world(), "Cube").unwrap();
+    h.ed.app.world.remove::<kit::gamesys::Script>(cube);
+    h.ed.app.world.insert(cube, kit::gamesys::RigidBody::default());
+    h.ed.app.world.insert(cube, kit::gamesys::Collider::default());
+    h.ed.selected = Some(cube);
+    // Let the inspector settle (its width follows the content for a frame or two).
+    for _ in 0..3 {
+        h.frame(vec![]);
+    }
+
+    // The object's Enabled box starts on; clicking it switches the object off.
+    assert!(!h.ed.world().has::<kit::scene::Inactive>(cube));
+    let enabled = ui::marked(&h.ctx, "inspector_enabled").expect("Enabled box drawn");
+    h.click(enabled.center());
+    assert!(h.ed.world().has::<kit::scene::Inactive>(cube));
+    h.click(ui::marked(&h.ctx, "inspector_enabled").unwrap().center());
+    assert!(!h.ed.world().has::<kit::scene::Inactive>(cube));
+
+    // A disabled Physics component doesn't fall in play.
+    ui::set_feature_disabled(&mut h.ed.app.world, cube, "Physics", true);
+    let y0 = h.ed.world().get::<kit::scene::Transform>(cube).unwrap().translation.y;
+    h.ed.play();
+    for _ in 0..30 {
+        h.ed.app.update(1.0 / 60.0);
+    }
+    let now = kit::scene::find_by_name(h.ed.world(), "Cube").unwrap();
+    let y = h.ed.world().get::<kit::scene::Transform>(now).unwrap().translation.y;
+    assert!((y - y0).abs() < 1e-4, "disabled Physics kept the cube still ({y0} → {y})");
+    h.ed.stop();
+
+    // Both switches are saved with the scene.
+    let cube = kit::scene::find_by_name(h.ed.world(), "Cube").unwrap();
+    ui::set_entity_enabled(&mut h.ed.app.world, cube, false);
+    h.ed.save_scene().unwrap();
+    let mut ed2 = Editor::new();
+    ed2.open_project(&h.dir).unwrap();
+    let cube2 = kit::scene::find_by_name(ed2.world(), "Cube").unwrap();
+    assert!(ed2.world().has::<kit::scene::Inactive>(cube2));
+    assert!(kit::gamesys::feature_disabled(ed2.world(), cube2, "Physics"));
+}

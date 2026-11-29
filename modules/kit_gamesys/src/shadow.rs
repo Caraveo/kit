@@ -320,7 +320,7 @@ pub fn shadow_settings(world: &kit_ecs::World) -> ShadowSettings {
     for root in kit_scene::roots(world) {
         for e in kit_scene::descendants_and_self(world, root) {
             if let Some(s) = settings.get(e) {
-                if kit_scene::is_active(world, e) {
+                if crate::component_enabled(world, e, "ShadowSettings") {
                     return *s;
                 }
             }
@@ -329,8 +329,12 @@ pub fn shadow_settings(world: &kit_ecs::World) -> ShadowSettings {
     ShadowSettings::default()
 }
 
-/// Shadow participation of an entity (defaults when it has no component).
+/// Shadow participation of an entity (defaults when it has no component or
+/// its Shadows component is disabled).
 pub fn shadow_caster(world: &kit_ecs::World, e: kit_ecs::Entity) -> ShadowCaster {
+    if crate::feature_disabled(world, e, "Shadows") {
+        return ShadowCaster::default();
+    }
     world.get::<ShadowCaster>(e).map(|c| *c).unwrap_or_default()
 }
 
