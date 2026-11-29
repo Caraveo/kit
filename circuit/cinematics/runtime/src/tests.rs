@@ -7,9 +7,13 @@ use kit_scene::SceneModule;
 const LOCK: &str = "version = 1\n\n[[circuit]]\nid = \"kit.cinematics\"\nversion = \"0.1.0\"\nsha256 = \"x\"\nsource = \"test\"\nenabled = true\n";
 
 fn project(lock: Option<&str>) -> std::path::PathBuf {
+    // A counter keeps parallel tests apart even where the clock only has
+    // microsecond resolution (macOS).
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let dir = std::env::temp_dir().join(format!(
-        "kit_cine_{}_{}",
+        "kit_cine_{}_{}_{}",
         std::process::id(),
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
         std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
     ));
     std::fs::create_dir_all(&dir).unwrap();

@@ -214,7 +214,12 @@ pub struct ExportCommand {
 
 impl ExportCommand {
     /// The program's path inside the Hook folder for this host.
+    /// Templated commands (`bin/{target}/name`) get `.exe` on Windows;
+    /// commands written out in full are used exactly as given.
     pub fn program_for(&self, target: &str) -> String {
+        if !self.command.contains("{target}") {
+            return self.command.clone();
+        }
         let p = self.command.replace("{target}", target);
         if target.starts_with("windows") && !p.ends_with(".exe") { format!("{p}.exe") } else { p }
     }
