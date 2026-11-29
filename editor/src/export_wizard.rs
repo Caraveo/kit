@@ -154,6 +154,8 @@ pub fn window(ctx: &egui::Context, ed: &mut Editor, wiz: &mut ExportWizard) -> W
         .id(Id::new("export_wizard"))
         .open(&mut open)
         .default_width(560.0)
+        // Size to the content (the body scrolls when the screen is shorter).
+        .auto_sized()
         .resizable(false)
         .movable(false)
         .collapsible(false)
@@ -172,6 +174,7 @@ pub fn window(ctx: &egui::Context, ed: &mut Editor, wiz: &mut ExportWizard) -> W
             ui.set_width((screen.width() - 48.0).clamp(320.0, 560.0));
             egui::ScrollArea::vertical()
                 .id_salt("export_body")
+                .scroll_source(egui::scroll_area::ScrollSource::SCROLL_BAR | egui::scroll_area::ScrollSource::MOUSE_WHEEL)
                 .auto_shrink([false, true])
                 .max_height((screen.height() - 90.0).max(200.0))
                 .show(ui, |ui| {

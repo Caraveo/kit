@@ -47,6 +47,9 @@ const CANCEL_GRACE: Duration = Duration::from_millis(300);
 /// Tests keep job records out of the real Kit settings folder.
 #[cfg(test)]
 static TEST_ROOT: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+/// Held for a whole test that uses `TEST_ROOT`, so such tests don't overlap.
+#[cfg(test)]
+static TEST_SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn kit_dir() -> Option<PathBuf> {
     #[cfg(test)]
@@ -1454,6 +1457,7 @@ options = [{ value = "windows", label = "Windows" }, { value = "linux", label = 
     #[cfg(unix)]
     #[test]
     fn staged_jobs_stream_events_record_results_and_cancel() {
+        let _serial = TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let root = tempfile::tempdir().unwrap();
         *TEST_ROOT.lock().unwrap() = Some(root.path().to_path_buf());
         let project = root.path().join("project");
@@ -1527,6 +1531,7 @@ sleep 30
     /// dialog instead of widening it (it used to push the dialog off screen).
     #[test]
     fn the_panel_never_grows_wider_than_the_dialog() {
+        let _serial = TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let root = tempfile::tempdir().unwrap();
         *TEST_ROOT.lock().unwrap() = Some(root.path().to_path_buf());
         let hook_dir = root.path().join("steam");

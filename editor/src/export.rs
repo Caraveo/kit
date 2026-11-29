@@ -941,11 +941,14 @@ mod tests {
         );
         fake_player(&bin, other.id, true);
         assert!(matches!(availability(&other, &bin), Availability::Ready { .. }));
+        // The built-in cards (installed Hooks on this computer may differ).
+        let builtin = crate::hooks::load(&[]);
+        let card = |id: &str| *builtin.iter().find(|p| p.id == id).unwrap();
         for id in ["android", "ios", "xbox", "ps5", "ps4", "switch", "steam"] {
-            assert!(!availability(&platform(id).unwrap(), &bin).can_export(), "{id}");
+            assert!(!availability(&card(id), &bin).can_export(), "{id}");
         }
         for id in ["xbox", "ps5", "ps4", "switch", "steam"] {
-            assert!(matches!(availability(&platform(id).unwrap(), &bin), Availability::RequestAccess), "{id}");
+            assert!(matches!(availability(&card(id), &bin), Availability::RequestAccess), "{id}");
         }
         assert_eq!(platform("html5").unwrap().id, "web", "old names still work");
     }
