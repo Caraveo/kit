@@ -20,6 +20,8 @@ pub struct ExportWizard {
     pub protection: crate::export::Protection,
     /// The publisher key's fingerprint, or why it can't be used.
     pub key_status: Option<std::result::Result<String, String>>,
+    /// The selected staged Hook's settings, readiness and jobs.
+    pub hook: crate::hook_host::HookPanel,
 }
 
 impl ExportWizard {
@@ -134,6 +136,7 @@ fn card(ui: &mut egui::Ui, platform: &Platform, a: Option<&Availability>, select
 pub struct WizardRequests {
     pub pick_folder: bool,
     pub import_key: bool,
+    pub open_hook_manager: bool,
 }
 
 /// Draw the wizard.
@@ -144,6 +147,8 @@ pub fn window(ctx: &egui::Context, ed: &mut Editor, wiz: &mut ExportWizard) -> W
     let mut open = true;
     let mut pick_folder = false;
     let mut import_key = false;
+    let mut open_hook_manager = false;
+    let hook_manager = ed.project.as_ref().is_some_and(|p| crate::hooks::hook_manager_enabled(p.root()));
     let title = ed.project.as_ref().map(|p| p.config.project.title.clone()).unwrap_or_default();
     egui::Window::new(RichText::new("Export").strong())
         .id(Id::new("export_wizard"))
@@ -162,7 +167,18 @@ pub fn window(ctx: &egui::Context, ed: &mut Editor, wiz: &mut ExportWizard) -> W
         )
         .show(ctx, |ui| {
             ui.set_width(560.0);
-            ui.label(RichText::new(format!("Ship “{title}”")).size(18.0).strong().color(TEXT_STRONG()));
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(format!("Ship “{title}”")).size(18.0).strong().color(TEXT_STRONG()));
+                if hook_manager {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let r = ui.button("Hook Manager…").on_hover_text("Install platform Hooks such as Steam");
+                        crate::ui::mark_rect(ui, "open_hook_manager", r.rect);
+                        if r.clicked() {
+                            open_hook_manager = true;
+                        }
+                    });
+                }
+            });
             ui.label(
                 RichText::new("Pick a platform. Kit writes a ready-to-run copy of your game, with every scene, model and script.")
                     .size(12.0)
@@ -209,7 +225,8 @@ pub fn window(ctx: &egui::Context, ed: &mut Editor, wiz: &mut ExportWizard) -> W
                 let (text, color) = pill(availability.as_ref());
                 ui.label(RichText::new(text).size(11.0).color(color));
             });
-            let can_export = availability.as_ref().is_some_and(Availability::can_export);
+            let staged = matches!(&availability, Some(Availability::Hook(e)) if e.protocol >= 1);
+            let can_export = availability.as_ref().is_some_and(Availability::can_export) && !staged;
             match &availability {
                 Some(Availability::Ready { player }) => {
                     let host = platform.id == crate::export::host() || platform.id == "web";
@@ -255,6 +272,13 @@ pub fn window(ctx: &egui::Context, ed: &mut Editor, wiz: &mut ExportWizard) -> W
                                 crate::export::open_url(url);
                             }
                         }
+                        if hook_manager {
+                            let r = ui.button(format!("Get the {} Hook…", platform.name));
+                            crate::ui::mark_rect(ui, "get_platform_hook", r.rect);
+                            if r.clicked() {
+                                open_hook_manager = true;
+                            }
+                        }
                     });
                     ui.label(
                         RichText::new(format!(
@@ -264,6 +288,11 @@ pub fn window(ctx: &egui::Context, ed: &mut Editor, wiz: &mut ExportWizard) -> W
                         .size(11.0)
                         .color(MUTED()),
                     );
+                }
+                Some(Availability::Hook(external)) if external.protocol >= 1 => {
+                    // The Hook supplies its own settings, readiness and stages.
+                    crate::hook_host::panel(ui, ed, &mut wiz.hook, &platform, external);
+                    return;
                 }
                 Some(Availability::Hook(external)) => {
                     ui.label(
@@ -354,9 +383,10 @@ pub fn window(ctx: &egui::Context, ed: &mut Editor, wiz: &mut ExportWizard) -> W
             }
         });
     if !open && !ed.exporting() {
+        wiz.hook.flush();
         wiz.open = false;
     }
-    WizardRequests { pick_folder, import_key }
+    WizardRequests { pick_folder, import_key, open_hook_manager }
 }
 
 /// A platform's requirements, as a short list.

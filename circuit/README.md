@@ -23,12 +23,19 @@ kept as a distinct package type and are not loaded as engine Modules.
 Hook registry routes:
 
 ```
-GET /hook
-GET /hook/{platform}
-GET /hook/{platform}/versions
-GET /hook/{platform}/manifest
-GET /hook/{platform}/versions/{version}/download
+GET  /hook
+GET  /hook/{id}
+GET  /hook/{id}/versions
+GET  /hook/{id}/versions/{version}/download
+GET  /hook/{id}/manifest
+GET  /hook/{id}/schema
+POST /hook/{id}/validate
+POST /hook/jobs        GET /hook/jobs        GET|PATCH /hook/jobs/{id}
+POST /hook/jobs/{id}/logs                    POST /hook/jobs/{id}/cancel
 ```
+
+See `hook/README.md` for the package format, the staged export protocol and
+what each route returns.
 
 The editor client sends the existing REX bearer token to the registry for
 discovery and authorization. Hook credentials remain outside ordinary Circuit

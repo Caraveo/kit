@@ -13,3 +13,12 @@ The [`Hook`] lifecycle is intentionally small:
 
 Hooks must declare their permissions and classify publishing operations. The
 SDK does not provide a credential store or a way to receive the REX token.
+
+Modules:
+
+- `HookManifest`: parses and validates `hook.toml` (built-in cards and
+  installable packages, see `validate_package`).
+- `schema`: the settings form a Hook declares (`config_schema`) and value
+  validation shared by Kit and the Circuit API.
+- `protocol`: the staged export protocol: the request Kit writes, the JSON
+  events a Hook prints, readiness statuses and log redaction.

@@ -1,0 +1,132 @@
+name: Hook release
+
+# Push a tag like `hook/steam/v0.1.4` to build, pack, sign and publish that
+# platform Hook (Hook Manager Circuit), independently of Kit (`v*`) and Circuit
+# (`circuit/*/v*`) releases. The Circuit API registers new releases within the
+# hour. Hooks with an exporter must be signed: set the KIT_CIRCUIT_SIGNING_KEY
+# and KIT_CIRCUIT_KEY_ID repository secrets.
+on:
+  push:
+    tags: ["hook/*/v*"]
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Existing Hook tag to publish (hook/<id>/v<version>)
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+  RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
+
+jobs:
+  tag:
+    runs-on: ubuntu-22.04
+    outputs:
+      dir: ${{ steps.read.outputs.dir }}
+      version: ${{ steps.read.outputs.version }}
+      package: ${{ steps.read.outputs.package }}
+      command: ${{ steps.read.outputs.command }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read the tag and manifest
+        id: read
+        shell: bash
+        run: |
+          tag="$RELEASE_TAG"                     # hook/steam/v0.1.4
+          id="$(echo "$tag" | cut -d/ -f2)"
+          version="${tag##*/v}"
+          dir="hook/$id"
+          test -f "$dir/hook.toml" || { echo "::error::$dir/hook.toml not found"; exit 1; }
+          manifest_version="$(sed -n 's/^version = "\(.*\)"/\1/p' "$dir/hook.toml" | head -1)"
+          if [ "$manifest_version" != "$version" ]; then
+            echo "::error::tag says $version but $dir/hook.toml says $manifest_version"; exit 1
+          fi
+          command="$(sed -n '/^\[export\]/,/^\[/{s/^command = "\(.*\)"/\1/p}' "$dir/hook.toml" | head -1)"
+          package=""
+          if [ -f "$dir/Cargo.toml" ]; then
+            package="$(sed -n 's/^name = "\(.*\)"/\1/p' "$dir/Cargo.toml" | head -1)"
+          fi
+          echo "dir=$dir" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "package=$package" >> "$GITHUB_OUTPUT"
+          echo "command=$command" >> "$GITHUB_OUTPUT"
+
+  # Build the Hook's exporter for every computer the Hook supports, at the
+  # path its manifest names (`bin/{target}/<program>`).
+  build:
+    needs: tag
+    if: needs.tag.outputs.package != '' && needs.tag.outputs.command != ''
+    name: ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - { target: linux-x86_64,   os: ubuntu-22.04,     triple: x86_64-unknown-linux-gnu }
+          - { target: linux-aarch64,  os: ubuntu-22.04-arm, triple: aarch64-unknown-linux-gnu }
+          - { target: windows-x86_64, os: windows-latest,   triple: x86_64-pc-windows-msvc }
+          - { target: macos-aarch64,  os: macos-latest,     triple: aarch64-apple-darwin }
+          - { target: macos-x86_64,   os: macos-latest,     triple: x86_64-apple-darwin }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.triple }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: hook-${{ matrix.triple }}
+      - name: Test
+        if: matrix.target == 'linux-x86_64'
+        run: cargo test --locked -p kit_hook_sdk -p "${{ needs.tag.outputs.package }}"
+      - name: Build
+        shell: bash
+        run: |
+          cargo build --release --locked --target "${{ matrix.triple }}" -p "${{ needs.tag.outputs.package }}"
+          command="${{ needs.tag.outputs.command }}"
+          program="$(basename "$command")"
+          ext=""; [[ "${{ matrix.target }}" == windows-* ]] && ext=".exe"
+          dest="out/${command//\{target\}/${{ matrix.target }}}$ext"
+          mkdir -p "$(dirname "$dest")"
+          cp "target/${{ matrix.triple }}/release/$program$ext" "$dest"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hook-bin-${{ matrix.target }}
+          path: out/
+
+  publish:
+    needs: [tag, build]
+    if: always() && needs.tag.result == 'success' && (needs.build.result == 'success' || needs.build.result == 'skipped')
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: hooks
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: hook-bin-*
+          merge-multiple: true
+          path: ${{ needs.tag.outputs.dir }}
+      - name: Pack
+        env:
+          KIT_CIRCUIT_SIGNING_KEY: ${{ secrets.KIT_CIRCUIT_SIGNING_KEY }}
+          KIT_CIRCUIT_KEY_ID: ${{ secrets.KIT_CIRCUIT_KEY_ID }}
+        run: |
+          cargo run -q --locked -p kit_circuit --bin kit-circuit -- hook-pack "${{ needs.tag.outputs.dir }}" --out dist
+          cargo run -q --locked -p kit_circuit --bin kit-circuit -- hook-verify dist/*.kithook dist/hook.json
+          (cd dist && sha256sum * > SHA256SUMS)
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          dir="${{ needs.tag.outputs.dir }}"
+          notes="$dir/NOTES.md"; [ -f "$notes" ] || notes="$dir/README.md"
+          name="$(sed -n 's/^name = "\(.*\)"/\1/p' "$dir/hook.toml" | head -1)"
+          gh release create "$RELEASE_TAG" dist/* \
+            --title "$name Hook ${{ needs.tag.outputs.version }}" \
+            --notes-file "$notes" --latest=false

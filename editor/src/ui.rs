@@ -93,6 +93,7 @@ pub struct UiState {
     pub sketch: crate::canvas::Sketch,
     pub settings: crate::settings::SettingsWindow,
     pub circuits: crate::circuit_manager::CircuitManager,
+    pub hooks: crate::hook_manager::HookManager,
     pub circuit_settings: crate::circuit_ui::SettingsWindow,
     pub brush: crate::terrain_tools::Brush,
     viewport_placement: Option<Preset>,
@@ -482,6 +483,7 @@ impl UiState {
             sketch: Default::default(),
             settings: Default::default(),
             circuits: Default::default(),
+            hooks: Default::default(),
             circuit_settings: Default::default(),
             brush: Default::default(),
             viewport_placement: None,
@@ -603,6 +605,7 @@ pub enum PopupKind {
     DeleteAsset,
     Settings,
     Circuits,
+    Hooks,
     CircuitSettings,
     Publish,
     Export,
@@ -626,6 +629,9 @@ pub fn popup_kinds(st: &UiState, _ed: &Editor) -> Vec<PopupKind> {
     }
     if st.circuits.open {
         kinds.push(PopupKind::Circuits);
+    }
+    if st.hooks.open {
+        kinds.push(PopupKind::Hooks);
     }
     if st.circuit_settings.is_open() {
         kinds.push(PopupKind::CircuitSettings);
@@ -652,6 +658,7 @@ pub fn close_popup(kind: PopupKind, st: &mut UiState, _ed: &mut Editor) {
         PopupKind::DeleteAsset => st.delete_asset = None,
         PopupKind::Settings => st.settings.draft = None,
         PopupKind::Circuits => st.circuits.open = false,
+        PopupKind::Hooks => st.hooks.open = false,
         PopupKind::CircuitSettings => st.circuit_settings.close(),
         PopupKind::Publish => st.publish.open = false,
         PopupKind::Export => st.export.open = false,
@@ -668,6 +675,7 @@ pub fn draw_popup(root: &mut Ui, ed: &mut Editor, st: &mut UiState, kind: PopupK
         PopupKind::DeleteAsset => delete_asset_dialog(&ctx, ed, st),
         PopupKind::Settings => crate::settings::window(&ctx, ed, &mut st.settings),
         PopupKind::Circuits => crate::circuit_manager::window(&ctx, ed, &mut st.circuits, &mut st.rex),
+        PopupKind::Hooks => crate::hook_manager::window(&ctx, ed, &mut st.hooks),
         PopupKind::CircuitSettings => crate::circuit_ui::settings_window(&ctx, ed, &mut st.circuit_settings),
         PopupKind::Publish => {
             if crate::circuit_ui::is_enabled("kit.publish") {
@@ -683,6 +691,9 @@ pub fn draw_popup(root: &mut Ui, ed: &mut Editor, st: &mut UiState, kind: PopupK
             }
             if wizard.import_key {
                 st.requests.push(Request::ImportPublisherKey);
+            }
+            if wizard.open_hook_manager {
+                st.hooks.show(ed);
             }
         }
         PopupKind::NewProject => {
@@ -1047,6 +1058,7 @@ pub fn draw(root: &mut Ui, ed: &mut Editor, st: &mut UiState, detached: bool) {
         delete_asset_dialog(&ctx, ed, st);
         crate::settings::window(&ctx, ed, &mut st.settings);
         crate::circuit_manager::window(&ctx, ed, &mut st.circuits, &mut st.rex);
+        crate::hook_manager::window(&ctx, ed, &mut st.hooks);
         if crate::circuit_ui::is_enabled("kit.publish") {
             crate::publish::window(&ctx, ed, &mut st.publish, &st.rex);
         } else {
@@ -1059,6 +1071,9 @@ pub fn draw(root: &mut Ui, ed: &mut Editor, st: &mut UiState, detached: bool) {
         }
         if wizard.import_key {
             st.requests.push(Request::ImportPublisherKey);
+        }
+        if wizard.open_hook_manager {
+            st.hooks.show(ed);
         }
         if let Some(wizard) = st.new_project.as_mut() {
             match crate::new_project::window(&ctx, wizard) {

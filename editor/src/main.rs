@@ -16,6 +16,8 @@ mod diagram_view;
 mod export;
 mod export_wizard;
 mod gizmos;
+mod hook_host;
+mod hook_manager;
 mod hooks;
 mod markdown;
 mod mcp;
@@ -348,6 +350,7 @@ impl EditorApp {
             PopupKind::DeleteAsset => ((464, 220), (430, 190)),
             PopupKind::Settings => ((560, 720), (480, 600)),
             PopupKind::Circuits => ((860, 620), (780, 520)),
+            PopupKind::Hooks => ((800, 580), (720, 480)),
             PopupKind::CircuitSettings => ((560, 600), (480, 500)),
             PopupKind::Publish => ((700, 760), (620, 640)),
             PopupKind::Export => ((640, 700), (580, 600)),

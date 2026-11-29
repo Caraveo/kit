@@ -6,8 +6,7 @@
 //! built-in one with the same id, which is how a licensed platform (a
 //! "Request access" console) gains an exporter.
 
-use anyhow::{Context, Result};
-use serde::Deserialize;
+use anyhow::Result;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
@@ -34,8 +33,19 @@ pub enum Access {
 #[derive(Debug, PartialEq, Eq)]
 pub struct External {
     pub dir: PathBuf,
+    /// The program for this computer, relative to `dir` (`{target}` resolved).
     pub command: String,
     pub args: Vec<String>,
+    /// 0: run once with `args`. 1: staged protocol (see `kit_hook_sdk::protocol`).
+    pub protocol: u32,
+    /// Kit desktop builds the Hook packages (`windows`, `linux`, `mac`).
+    pub builds: Vec<String>,
+    /// Settings key (`section.field`) choosing which of `builds` to make.
+    pub builds_setting: String,
+    /// The Hook's settings form, inside `dir`.
+    pub config_schema: Option<PathBuf>,
+    /// The full manifest (id, version, capabilities...).
+    pub manifest: kit_hook_sdk::HookManifest,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -79,93 +89,6 @@ pub struct Platform {
     pub export: Option<&'static External>,
 }
 
-#[derive(Deserialize)]
-struct Manifest {
-    id: String,
-    name: String,
-    #[serde(default)]
-    icon: String,
-    group: String,
-    access: String,
-    #[serde(default)]
-    summary: String,
-    request_url: Option<String>,
-    request_label: Option<String>,
-    #[serde(default)]
-    requirements: Vec<String>,
-    version: Option<String>,
-    kit: Option<String>,
-    #[serde(default)]
-    platforms: Vec<String>,
-    #[serde(default)]
-    permissions: Vec<String>,
-    #[serde(default)]
-    capabilities: CapabilitiesSection,
-    export: Option<ExportSection>,
-}
-
-#[derive(Default, Deserialize)]
-struct CapabilitiesSection {
-    #[serde(default)]
-    export: ExportCapabilities,
-    #[serde(default)]
-    authentication: AuthenticationCapabilities,
-    #[serde(default)]
-    runtime: RuntimeCapabilities,
-    #[serde(default)]
-    publishing: PublishingCapabilities,
-}
-
-#[derive(Default, Deserialize)]
-struct ExportCapabilities {
-    #[serde(default)]
-    targets: Vec<String>,
-    #[serde(default)]
-    formats: Vec<String>,
-}
-
-#[derive(Default, Deserialize)]
-struct AuthenticationCapabilities {
-    #[serde(default)]
-    rex: bool,
-    #[serde(default)]
-    platform_identity: bool,
-    #[serde(default)]
-    publishing: bool,
-}
-
-#[derive(Default, Deserialize)]
-struct RuntimeCapabilities {
-    #[serde(default)]
-    services: Vec<String>,
-}
-
-#[derive(Deserialize)]
-struct PublishingCapabilities {
-    #[serde(default)]
-    actions: Vec<PublishingActionManifest>,
-}
-
-impl Default for PublishingCapabilities {
-    fn default() -> Self {
-        Self { actions: Vec::new() }
-    }
-}
-
-#[derive(Deserialize)]
-struct PublishingActionManifest {
-    id: String,
-    mode: String,
-    description: String,
-}
-
-#[derive(Deserialize)]
-struct ExportSection {
-    command: String,
-    #[serde(default)]
-    args: Vec<String>,
-}
-
 /// The repository's hook manifests, built in.
 const BUILTIN: &[&str] = &[
     include_str!("../../hook/linux/hook.toml"),
@@ -187,72 +110,70 @@ fn leak(s: String) -> &'static str {
 
 /// Parse a manifest; `dir` is set for installed hooks (needed for `[export]`).
 pub fn parse(text: &str, dir: Option<&Path>) -> Result<Platform> {
-    let m: Manifest = toml::from_str(text).context("reading hook.toml")?;
-    anyhow::ensure!(
-        !m.id.is_empty() && m.id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'),
-        "a hook's id must be a simple folder name"
-    );
+    let m = kit_hook_sdk::HookManifest::parse(text).map_err(|e| anyhow::anyhow!("{e}"))?;
+    m.validate().map_err(|e| anyhow::anyhow!("{e}"))?;
     let group = match m.group.as_str() {
         "desktop" => Group::Desktop,
         "web" => Group::Web,
         "mobile" => Group::Mobile,
-        "console" => Group::Console,
-        other => anyhow::bail!("unknown hook group `{other}`"),
+        _ => Group::Console,
     };
     let access = match m.access.as_str() {
         "open" => Access::Open,
         "request" => Access::Request,
-        "planned" => Access::Planned,
-        other => anyhow::bail!("unknown hook access `{other}`"),
+        _ => Access::Planned,
     };
-    let export = match (m.export, dir) {
-        (Some(e), Some(dir)) => {
-            anyhow::ensure!(
-                !e.command.contains("..") && !Path::new(&e.command).is_absolute(),
-                "a hook's export command must be a program inside its folder"
-            );
-            Some(&*Box::leak(Box::new(External { dir: dir.to_path_buf(), command: e.command, args: e.args })))
-        }
+    let export = match (&m.export, dir) {
+        (Some(e), Some(dir)) => Some(&*Box::leak(Box::new(External {
+            dir: dir.to_path_buf(),
+            command: e.program_for(&kit_hook_sdk::host_target()),
+            args: e.args.clone(),
+            protocol: e.protocol,
+            builds: e.builds.clone(),
+            builds_setting: e.builds_setting.clone(),
+            config_schema: m.config_schema.as_ref().map(|p| dir.join(p)),
+            manifest: m.clone(),
+        }))),
         _ => None,
     };
-    let requirements: Vec<&'static str> = m.requirements.into_iter().map(leak).collect();
-    let supported_platforms: Vec<&'static str> = m.platforms.into_iter().map(leak).collect();
-    let permissions: Vec<&'static str> = m.permissions.into_iter().map(leak).collect();
+    let strings = |v: &[String]| -> &'static [&'static str] {
+        Box::leak(v.iter().cloned().map(leak).collect::<Vec<_>>().into_boxed_slice())
+    };
+    let permissions: Vec<String> = m.permissions.iter().map(|p| p.id().to_owned()).collect();
     let publishing_actions: Vec<PublishingAction> = m
         .capabilities
         .publishing
         .actions
-        .into_iter()
-        .map(|a| PublishingAction { id: leak(a.id), mode: leak(a.mode), description: leak(a.description) })
+        .iter()
+        .map(|a| PublishingAction {
+            id: leak(a.id.clone()),
+            mode: a.mode.as_str(),
+            description: leak(a.description.clone()),
+        })
         .collect();
+    let caps = &m.capabilities;
     Ok(Platform {
-        id: leak(m.id),
-        name: leak(m.name),
-        icon: if m.icon.is_empty() { "◇" } else { leak(m.icon) },
+        id: leak(m.id.clone()),
+        name: leak(m.name.clone()),
+        icon: if m.icon.is_empty() { "◇" } else { leak(m.icon.clone()) },
         group,
         access,
-        summary: leak(m.summary),
-        request_url: m.request_url.map(leak),
-        request_label: m.request_label.map(leak),
-        requirements: Box::leak(requirements.into_boxed_slice()),
-        version: m.version.map(leak),
-        kit: m.kit.map(leak),
-        supported_platforms: Box::leak(supported_platforms.into_boxed_slice()),
-        permissions: Box::leak(permissions.into_boxed_slice()),
+        summary: leak(m.summary.clone()),
+        request_url: m.request_url.clone().map(leak),
+        request_label: m.request_label.clone().map(leak),
+        requirements: strings(&m.requirements),
+        version: (!m.version.is_empty()).then(|| leak(m.version.clone())),
+        kit: (!m.kit.is_empty()).then(|| leak(m.kit.clone())),
+        supported_platforms: strings(&m.platforms),
+        permissions: strings(&permissions),
         capabilities: Capabilities {
-            export_targets: Box::leak(
-                m.capabilities.export.targets.into_iter().map(leak).collect::<Vec<_>>().into_boxed_slice(),
-            ),
-            export_formats: Box::leak(
-                m.capabilities.export.formats.into_iter().map(leak).collect::<Vec<_>>().into_boxed_slice(),
-            ),
-            runtime_services: Box::leak(
-                m.capabilities.runtime.services.into_iter().map(leak).collect::<Vec<_>>().into_boxed_slice(),
-            ),
+            export_targets: strings(&caps.export.targets),
+            export_formats: strings(&caps.export.formats),
+            runtime_services: strings(&caps.runtime.services),
             publishing_actions: Box::leak(publishing_actions.into_boxed_slice()),
-            rex_authentication: m.capabilities.authentication.rex,
-            platform_identity: m.capabilities.authentication.platform_identity,
-            publishing_authentication: m.capabilities.authentication.publishing,
+            rex_authentication: caps.authentication.rex,
+            platform_identity: caps.authentication.platform_identity,
+            publishing_authentication: caps.authentication.publishing,
         },
         export,
     })
@@ -261,8 +182,9 @@ pub fn parse(text: &str, dir: Option<&Path>) -> Result<Platform> {
 /// Where installed hooks live, next to the editor.
 pub fn install_dirs(bin_dir: &Path) -> Vec<PathBuf> {
     let mut dirs = vec![bin_dir.join("hook"), bin_dir.join("../Resources/hook"), bin_dir.join("../share/kit/hook")];
-    if let Some(config) = crate::export::config_dir() {
-        dirs.push(config.join("hook"));
+    // Hook Manager installs (the same folder kit_circuit::hooks installs into).
+    if let Some(root) = kit_circuit::hooks::user_root() {
+        dirs.push(root);
     }
 
     dirs
@@ -286,12 +208,19 @@ pub fn load(dirs: &[PathBuf]) -> Vec<Platform> {
             .filter(|e| e.file_type().map(|t| t.is_dir()).unwrap_or(false))
             .map(|e| e.path())
             .filter(|p| p.join("hook.toml").is_file())
+            // Staging/old copies of an install in progress are hidden.
+            .filter(|p| !p.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.')))
             .collect();
         found.sort();
         for hook_dir in found {
             let parsed = std::fs::read_to_string(hook_dir.join("hook.toml"))
                 .map_err(anyhow::Error::from)
                 .and_then(|t| parse(&t, Some(&hook_dir)));
+            let folder = hook_dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let parsed = parsed.and_then(|h| {
+                anyhow::ensure!(h.id == folder, "its id `{}` doesn't match its folder `{folder}`", h.id);
+                Ok(h)
+            });
             match parsed {
                 Ok(h) => match hooks.iter_mut().find(|x| x.id == h.id) {
                     Some(existing) => *existing = h,
