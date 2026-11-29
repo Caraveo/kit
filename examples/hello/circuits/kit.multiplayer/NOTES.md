@@ -1,4 +1,6 @@
-# Multiplayer 0.1.1 (beta)
+# Multiplayer 0.1.2 (beta)
+
+- Repackaged for the Kit 0.1.2 release.
 
 - **Realtime Sync component:** + Add component → Circuits → Realtime Sync.
   Choose what an object shares: position, rotation, scale, velocity,

@@ -1,4 +1,6 @@
-# MCP Circuit 0.1.0
+# MCP Circuit 0.1.2
+
+- Repackaged for the Kit 0.1.2 release.
 
 - Added a local STDIO MCP server.
 - Added project, scene, and installed-Circuit inspection tools.
