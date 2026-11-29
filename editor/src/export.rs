@@ -91,7 +91,14 @@ fn player_candidates(bin_dir: &Path, os: &str) -> Vec<PathBuf> {
 }
 
 pub fn availability(platform: &Platform, bin_dir: &Path) -> Availability {
-    if let Some(external) = platform.export {
+    availability_for(platform, bin_dir, None)
+}
+
+/// Resolve export availability for a project. External Hooks are project
+/// capabilities: installing one beside Kit does not enable it for every game.
+pub fn availability_for(platform: &Platform, bin_dir: &Path, project_root: Option<&Path>) -> Availability {
+    let external = platform.export.filter(|_| project_root.is_none_or(crate::hooks::hook_manager_enabled));
+    if let Some(external) = external {
         return Availability::Hook(external);
     }
     match platform.access {
@@ -941,6 +948,43 @@ mod tests {
             assert!(matches!(availability(&platform(id).unwrap(), &bin), Availability::RequestAccess), "{id}");
         }
         assert_eq!(platform("html5").unwrap().id, "web", "old names still work");
+    }
+
+    #[test]
+    fn external_hooks_require_an_enabled_hook_manager() {
+        let temp = tempfile::tempdir().unwrap();
+        let hook_root = temp.path().join("hooks");
+        std::fs::create_dir_all(hook_root.join("steam")).unwrap();
+        std::fs::write(
+            hook_root.join("steam/hook.toml"),
+            "id = \"steam\"\nname = \"Steam\"\ngroup = \"desktop\"\naccess = \"request\"\n\
+             [export]\ncommand = \"export\"\n",
+        )
+        .unwrap();
+        let steam = crate::hooks::load(&[hook_root]).into_iter().find(|p| p.id == "steam").unwrap();
+        let bin = temp.path().join("bin");
+        assert!(matches!(availability_for(&steam, &bin, Some(temp.path())), Availability::RequestAccess));
+
+        std::fs::write(temp.path().join("kit.project"), "[project]\ntitle = \"Game\"\n").unwrap();
+        let manager = temp.path().join("circuits/kit.hook-manager");
+        std::fs::create_dir_all(&manager).unwrap();
+        std::fs::write(
+            manager.join("circuit.toml"),
+            "schema = 1\n[circuit]\nid = \"kit.hook-manager\"\nname = \"Hook Manager\"\n\
+             publisher = \"kit\"\ndescription = \"Hook management\"\nversion = \"0.1.0\"\nlicense = \"MIT\"\n\
+             kit = \">=0.1.3\"\nplatforms = [\"linux\"]\n",
+        )
+        .unwrap();
+        let mut lock = kit_circuit::lock::Lock::load(temp.path()).unwrap();
+        lock.upsert(kit_circuit::lock::Locked {
+            id: "kit.hook-manager".into(),
+            version: "0.1.0".into(),
+            sha256: "test".into(),
+            source: "test".into(),
+            enabled: true,
+        });
+        lock.save(temp.path()).unwrap();
+        assert!(matches!(availability_for(&steam, &bin, Some(temp.path())), Availability::Hook(_)));
     }
 
     #[test]

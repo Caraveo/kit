@@ -751,7 +751,7 @@ pub fn draw(root: &mut Ui, ed: &mut Editor, st: &mut UiState, detached: bool) {
         ctx.request_repaint_after(std::time::Duration::from_millis(250));
     } else if was_exporting {
         // A rebuilt player changes what's ready.
-        st.export.refresh();
+        st.export.refresh(ed);
     }
     if ed.poll_model_imports() {
         ctx.request_repaint_after(std::time::Duration::from_millis(100));

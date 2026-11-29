@@ -36,7 +36,7 @@ impl ExportWizard {
             return;
         }
         self.open = true;
-        self.refresh();
+        self.refresh(ed);
         self.refresh_key();
         if self.platform.is_none() {
             self.platform = Some(crate::export::host());
@@ -44,10 +44,14 @@ impl ExportWizard {
         ed.last_export = None;
     }
 
-    pub fn refresh(&mut self) {
+    pub fn refresh(&mut self, ed: &Editor) {
         let bin_dir =
             std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.to_path_buf())).unwrap_or_default();
-        self.status = platforms().iter().map(|p| (p.id, crate::export::availability(p, &bin_dir))).collect();
+        let project_root = ed.project.as_ref().map(|p| p.root().to_path_buf());
+        self.status = platforms()
+            .iter()
+            .map(|p| (p.id, crate::export::availability_for(p, &bin_dir, project_root.as_deref())))
+            .collect();
     }
 
     fn availability(&self, id: &str) -> Option<&Availability> {

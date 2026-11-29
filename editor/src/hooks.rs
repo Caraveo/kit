@@ -263,6 +263,14 @@ pub fn install_dirs(bin_dir: &Path) -> Vec<PathBuf> {
     vec![bin_dir.join("hooks"), bin_dir.join("../Resources/hooks"), bin_dir.join("../share/kit/hooks")]
 }
 
+/// Whether the project opted into the generic Hook Manager Circuit.
+pub fn hook_manager_enabled(project_root: &Path) -> bool {
+    kit_circuit::install::installed(project_root)
+        .ok()
+        .and_then(|installed| installed.into_iter().find(|i| i.lock.id == "kit.hook-manager"))
+        .is_some_and(|hook_manager| hook_manager.lock.enabled && hook_manager.problem.is_none())
+}
+
 /// Built-in hooks, overridden or extended by hooks installed in `dirs`.
 pub fn load(dirs: &[PathBuf]) -> Vec<Platform> {
     let mut hooks: Vec<Platform> = BUILTIN.iter().map(|t| parse(t, None).expect("built-in hook.toml")).collect();
