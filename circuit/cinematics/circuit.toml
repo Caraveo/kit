@@ -7,7 +7,7 @@ id = "kit.cinematics"
 name = "Cinematics"
 publisher = "kit"
 description = "Camera shots for intros, cutscenes and trailers: cuts and blends, camera moves drawn in Canvas, look-at, zoom, shake, captions, letterbox and fades. Start them on load, from scripts or from diagrams."
-version = "0.1.4"
+version = "0.1.5"
 channel = "beta"
 license = "MIT"
 kit = ">=0.0.6"           # the runtime ships in Kit's players from 0.0.6

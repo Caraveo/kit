@@ -1,6 +1,6 @@
-# Shaders 0.1.4
+# Shaders 0.1.5
 
-- Repackaged for the Kit 0.1.4 release.
+- Repackaged for the Kit 0.1.5 release.
 - Ships the native shader graph editor for Windows, macOS and Linux, signed
   by Kit. The Shaders button appears when it's installed and opens it after
   you agree to run its native code.

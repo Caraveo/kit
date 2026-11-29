@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.1.5: Talent Store Circuit
+
+- Added the installable Talent Store Circuit SDK and REX dashboard entry point.
+- Kept Talent validation, licensing, protected storage and DRM in private `kit-ai`.
+
 ## v0.1.4: Hook Manager, Steam, a refined interface and Driftstone
 
 - Synchronized the Kit engine and all seven official Circuits at version 0.1.4; the Hook Manager Circuit (`kit.hook-manager`) joins the synchronized set.

@@ -1,6 +1,6 @@
-# MCP Circuit 0.1.4
+# MCP Circuit 0.1.5
 
-- Repackaged for the Kit 0.1.4 release.
+- Repackaged for the Kit 0.1.5 release.
 - MCP is now only a Circuit: Kit's packages no longer include `kit-mcp`. The
   editor runs the server only from a project's installed, enabled MCP Circuit
   (its verified native entry for this computer), and does nothing, without

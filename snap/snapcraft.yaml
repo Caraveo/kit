@@ -1,7 +1,7 @@
 name: kit-engine
 title: KIT Game Engine
 base: core24
-version: '0.1.4'
+version: '0.1.5'
 summary: Native game development engine
 description: |
   Tell stories. Craft your game.

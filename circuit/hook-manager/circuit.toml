@@ -6,7 +6,7 @@ name = "Hook Manager"
 publisher = "kit"
 description = "Discover, install and manage platform Hooks without coupling them to the Kit engine."
 tags = ["Official"]
-version = "0.1.4"
+version = "0.1.5"
 channel = "alpha"
 license = "MIT"
 kit = ">=0.1.3, <0.2.0"

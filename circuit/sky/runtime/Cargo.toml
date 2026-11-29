@@ -1,6 +1,6 @@
 [package]
 name = "kit_sky"
-version = "0.1.4"
+version = "0.1.5"
 edition.workspace = true
 rust-version.workspace = true
 description = "The optional Sky Circuit runtime."

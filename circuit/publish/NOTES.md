@@ -1,6 +1,6 @@
-# Publish 0.1.4
+# Publish 0.1.5
 
-- Repackaged for the Kit 0.1.4 release.
+- Repackaged for the Kit 0.1.5 release.
 
 Desktop publishing support for the Kit Store publishing Circuit.
 

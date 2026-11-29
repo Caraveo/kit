@@ -1,6 +1,6 @@
-# Hook Manager 0.1.4
+# Hook Manager 0.1.5
 
-First release, synchronized with Kit 0.1.4.
+First release, synchronized with Kit 0.1.5.
 
 - Project → Hook Manager is the one place to install, update and remove
   platform Hooks. The Circuit has no settings.

@@ -1,6 +1,6 @@
 [package]
 name = "kit_multiplayer"
-version = "0.1.4"
+version = "0.1.5"
 edition.workspace = true
 rust-version.workspace = true
 description = "The Multiplayer Circuit in Kit's game runtime: connects games that have the Circuit installed and enabled, and syncs their Realtime Sync objects. Does nothing otherwise."

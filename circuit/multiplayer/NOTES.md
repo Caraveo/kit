@@ -1,6 +1,6 @@
-# Multiplayer 0.1.4 (beta)
+# Multiplayer 0.1.5 (beta)
 
-- Repackaged for the Kit 0.1.4 release.
+- Repackaged for the Kit 0.1.5 release.
 - Disabled objects and Realtime components switched off with the inspector's
   Disabled box don't join the session.
 

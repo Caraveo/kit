@@ -1,7 +1,7 @@
 [package]
 name = "kit_realtime"
 # The Multiplayer Circuit is versioned on its own (circuit/multiplayer/circuit.toml).
-version = "0.1.4"
+version = "0.1.5"
 edition.workspace = true
 rust-version.workspace = true
 description = "Kit Multiplayer Circuit SDK: the Realtime binary protocol, a non-blocking WebSocket client, transform/state/world sync and per-component network policies."

@@ -1,0 +1,25 @@
+schema = 1
+
+[circuit]
+id = "kit.talent-store"
+name = "Talent Store"
+publisher = "kit"
+description = "Browse and install reusable KIT Talents from the REX Talent Store."
+version = "0.1.5"
+channel = "alpha"
+license = "MIT"
+kit = ">=0.1.5"
+platforms = ["linux", "macos", "windows", "web"]
+architectures = ["any"]
+permissions = ["network.client", "project.read", "project.write", "editor.ui"]
+documentation = "https://github.com/caraveo/kit/tree/main/circuit/talent-store"
+repository = "https://github.com/caraveo/kit"
+dashboard = "https://login.kitgameengine.win/account/circuits/talent-store"
+release_notes = "NOTES.md"
+
+[config.store_url]
+type = "url"
+label = "Talent Store API"
+default = "https://talent.kitgameengine.win"
+description = "REX Talent Store service used to browse and acquire Talents."
+
