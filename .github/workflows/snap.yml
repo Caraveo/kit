@@ -1,0 +1,24 @@
+name: Snap
+
+# Build the kit-engine snap from snap/snapcraft.yaml (it packages the matching
+# GitHub release's Linux tarball, so run this after the Kit release exists).
+# The built .snap is kept as an artifact; publishing to the Snap Store is done
+# by the owner with their own Snapcraft login (no Store credentials here).
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: snapcore/action-build@v1
+        id: snap
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kit-engine-snap
+          path: ${{ steps.snap.outputs.snap }}
+          if-no-files-found: error
