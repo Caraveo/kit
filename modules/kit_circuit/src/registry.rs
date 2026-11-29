@@ -5,7 +5,7 @@ use std::io::Read;
 use std::time::Duration;
 
 use anyhow::Result;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::package::{PublisherKey, ReleaseManifest};
 use kit_hook_sdk::HookManifest;
@@ -140,6 +140,7 @@ pub struct HookQuery {
     pub page: u32,
 }
 
+/// A platform Hook in the catalog.
 #[derive(Clone, Debug, Deserialize)]
 pub struct Hook {
     pub id: String,
@@ -149,7 +150,9 @@ pub struct Hook {
     #[serde(default)]
     pub official: bool,
     #[serde(default)]
-    pub platforms: Vec<String>,
+    pub category: String,
+    #[serde(default)]
+    pub documentation: Option<String>,
     #[serde(default)]
     pub latest: Option<HookReleaseSummary>,
     #[serde(default)]
@@ -159,6 +162,8 @@ pub struct Hook {
 #[derive(Clone, Debug, Deserialize)]
 pub struct HookReleaseSummary {
     pub version: String,
+    #[serde(default)]
+    pub channel: String,
     pub kit: String,
     pub platforms: Vec<String>,
     pub published_at: i64,
@@ -170,19 +175,8 @@ pub struct HookReleaseSummary {
 pub struct HookRelease {
     #[serde(flatten)]
     pub summary: HookReleaseSummary,
-    pub manifest: HookManifest,
-    pub package: HookPackage,
-}
-
-#[derive(Clone, Debug, Deserialize)]
-pub struct HookPackage {
-    pub file: String,
-    pub sha256: String,
-    pub size: u64,
-    #[serde(default)]
-    pub signature: Option<String>,
-    #[serde(default)]
-    pub key_id: Option<String>,
+    /// The full `hook.json`.
+    pub release: crate::hooks::HookReleaseManifest,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -191,6 +185,31 @@ pub struct HookPage {
     pub total: u32,
     pub page: u32,
     pub per_page: u32,
+}
+
+/// An export job mirrored to the Circuit API (status and logs only; builds
+/// and platform credentials never leave the developer's computer).
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct JobUpdate {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stage: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fraction: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub platform_build: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct RemoteJob {
+    pub id: String,
+    #[serde(default)]
+    pub status: String,
+    #[serde(default)]
+    pub cancel_requested: bool,
 }
 
 impl Client {
@@ -298,17 +317,94 @@ impl Client {
         Ok(self.get_json::<R>(&format!("/hooks/{}/versions", encode(id)))?.releases)
     }
 
-    pub fn hook_manifest(&self, platform: &str) -> Result<HookManifest, ApiError> {
-        self.get_json(&format!("/hooks/{}/manifest", encode(platform)))
+    pub fn hook_manifest(&self, id: &str) -> Result<HookManifest, ApiError> {
+        #[derive(Deserialize)]
+        struct R {
+            manifest: HookManifest,
+        }
+        Ok(self.get_json::<R>(&format!("/hooks/{}/manifest", encode(id)))?.manifest)
     }
 
     pub fn hook_download_url(&self, id: &str, version: &str) -> String {
         format!("{}/hooks/{}/versions/{}/download", self.base, encode(id), encode(version))
     }
 
+    /// Download a Hook package (the caller verifies it before installing).
+    pub fn download_hook(&self, id: &str, version: &str, progress: impl FnMut(u64, u64)) -> Result<Vec<u8>, ApiError> {
+        self.download_from(&format!("/hooks/{}/versions/{}/download?format=json", encode(id), encode(version)), progress)
+    }
+
+    fn send_json<T: for<'de> Deserialize<'de>>(
+        &self,
+        method: &str,
+        path: &str,
+        body: &impl Serialize,
+    ) -> Result<T, ApiError> {
+        let url = format!("{}{path}", self.base);
+        let text = serde_json::to_string(body).map_err(ApiError::network)?;
+        let mut req = match method {
+            "PATCH" => self.agent.patch(&url),
+            _ => self.agent.post(&url),
+        };
+        req = req.header("content-type", "application/json");
+        if let Some(t) = &self.token {
+            req = req.header("authorization", &format!("Bearer {t}"));
+        }
+        let mut resp = req.send(text.as_bytes()).map_err(ApiError::network)?;
+        let status = resp.status().as_u16();
+        let body = resp.body_mut().with_config().limit(1024 * 1024).read_to_string().unwrap_or_default();
+        if !(200..300).contains(&status) {
+            return Err(match serde_json::from_str::<ErrorBody>(&body) {
+                Ok(b) => ApiError { status, code: b.error.code, message: b.error.message },
+                Err(_) => ApiError { status, code: format!("http_{status}"), message: format!("The Circuit API answered {status}.") },
+            });
+        }
+        serde_json::from_str(&body).map_err(ApiError::network)
+    }
+
+    /// Start mirroring an export job. Returns the job id.
+    pub fn create_job(&self, hook: &str, project: &str, stage: &str) -> Result<RemoteJob, ApiError> {
+        #[derive(Serialize)]
+        struct B<'a> {
+            hook: &'a str,
+            project: &'a str,
+            stage: &'a str,
+            kit: String,
+        }
+        #[derive(Deserialize)]
+        struct R {
+            job: RemoteJob,
+        }
+        let kit = crate::manifest::kit_version().to_string();
+        Ok(self.send_json::<R>("POST", "/hooks/jobs", &B { hook, project, stage, kit })?.job)
+    }
+
+    /// Update a mirrored job; the answer says whether cancellation was requested.
+    pub fn update_job(&self, id: &str, update: &JobUpdate) -> Result<RemoteJob, ApiError> {
+        #[derive(Deserialize)]
+        struct R {
+            job: RemoteJob,
+        }
+        Ok(self.send_json::<R>("PATCH", &format!("/hooks/jobs/{}", encode(id)), update)?.job)
+    }
+
+    /// Append (already redacted) log lines to a mirrored job.
+    pub fn append_job_logs(&self, id: &str, lines: &[String]) -> Result<(), ApiError> {
+        #[derive(Serialize)]
+        struct B<'a> {
+            lines: &'a [String],
+        }
+        let _: serde_json::Value = self.send_json("POST", &format!("/hooks/jobs/{}/logs", encode(id)), &B { lines })?;
+        Ok(())
+    }
+
     /// Download a package, reporting `(bytes so far, total)`. The caller
     /// verifies it with [`crate::package::verify`] before installing.
-    pub fn download(&self, id: &str, version: &str, mut progress: impl FnMut(u64, u64)) -> Result<Vec<u8>, ApiError> {
+    pub fn download(&self, id: &str, version: &str, progress: impl FnMut(u64, u64)) -> Result<Vec<u8>, ApiError> {
+        self.download_from(&format!("/circuits/{}/releases/{}/download?format=json", encode(id), encode(version)), progress)
+    }
+
+    fn download_from(&self, link_path: &str, mut progress: impl FnMut(u64, u64)) -> Result<Vec<u8>, ApiError> {
         #[derive(Deserialize)]
         struct Link {
             url: String,
@@ -316,8 +412,7 @@ impl Client {
         }
         // Ask the API where the package is (it checks the sign-in), then fetch
         // it without sending the token to the file host.
-        let link: Link =
-            self.get_json(&format!("/circuits/{}/releases/{}/download?format=json", encode(id), encode(version)))?;
+        let link: Link = self.get_json(link_path)?;
         if link.size > crate::package::MAX_PACKAGE_BYTES {
             return Err(ApiError {
                 status: 0,

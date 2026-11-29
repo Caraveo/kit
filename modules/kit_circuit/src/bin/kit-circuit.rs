@@ -8,6 +8,15 @@
 //!                                                    (for testing before publishing; same checks)
 //!   kit-circuit check-native <project> <id>       → verify and stage native code without executing it
 //!
+//! Platform Hooks (Hook Manager):
+//!
+//!   kit-circuit hook-pack <source-dir> [--out <dir>]  → <id>-<version>.kithook + hook.json
+//!   kit-circuit hook-verify <package> <hook.json>     → checksum and signature check
+//!   kit-circuit hook-install <source-dir> [--root <dir>]
+//!                                                    → pack and install a local Hook build for this user
+//!                                                      (default root: the Kit settings folder's hook/)
+//!   kit-circuit hook-uninstall <id> [--root <dir>]
+//!
 //! Set `KIT_CIRCUIT_SIGNING_KEY` (base64 Ed25519 secret, from a CI secret, never
 //! a file in the repo) and `KIT_CIRCUIT_KEY_ID` to sign while packing. Verify
 //! signed releases with the same variables, or with `KIT_CIRCUIT_PUBLIC_KEY`
@@ -17,7 +26,7 @@ use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail};
 use base64::Engine;
-use kit_circuit::package;
+use kit_circuit::{hooks, package};
 
 fn main() {
     if let Err(e) = run() {
@@ -37,6 +46,30 @@ fn signing_key() -> Result<Option<(String, ed25519_dalek::SigningKey)>> {
         .map_err(|_| anyhow::anyhow!("KIT_CIRCUIT_SIGNING_KEY must be 32 bytes"))?;
     let key_id = std::env::var("KIT_CIRCUIT_KEY_ID").context("set KIT_CIRCUIT_KEY_ID with the signing key")?;
     Ok(Some((key_id, ed25519_dalek::SigningKey::from_bytes(&raw))))
+}
+
+fn flag(args: &[String], name: &str) -> Result<Option<PathBuf>> {
+    match args.iter().position(|a| a == name) {
+        Some(i) => Ok(Some(PathBuf::from(args.get(i + 1).with_context(|| format!("{name} <dir>"))?))),
+        None => Ok(None),
+    }
+}
+
+/// Keys to verify with: `KIT_CIRCUIT_PUBLIC_KEY`, or the signing key's public half.
+fn verify_keys() -> Result<Vec<package::PublisherKey>> {
+    Ok(if let Ok(public_key) = std::env::var("KIT_CIRCUIT_PUBLIC_KEY") {
+        vec![package::PublisherKey {
+            key_id: std::env::var("KIT_CIRCUIT_KEY_ID").context("set KIT_CIRCUIT_KEY_ID with the public key")?,
+            public_key,
+        }]
+    } else if let Some((key_id, key)) = signing_key()? {
+        vec![package::PublisherKey {
+            key_id,
+            public_key: base64::engine::general_purpose::STANDARD.encode(key.verifying_key().to_bytes()),
+        }]
+    } else {
+        Vec::new()
+    })
 }
 
 fn run() -> Result<()> {
@@ -145,8 +178,79 @@ fn run() -> Result<()> {
                 native.id, native.version, native.publisher_key_sha256
             );
         }
+        Some("hook-pack") => {
+            let src = PathBuf::from(args.get(1).context("hook-pack <source-dir>")?);
+            let out = flag(&args, "--out")?.unwrap_or_else(|| src.join("dist"));
+            let (manifest, bytes) = hooks::pack(&src)?;
+            let signer = signing_key()?;
+            if manifest.export.is_some() && signer.is_none() {
+                bail!("Hooks with an exporter must be signed; set KIT_CIRCUIT_SIGNING_KEY and KIT_CIRCUIT_KEY_ID");
+            }
+            let release = hooks::release_manifest(&src, &manifest, &bytes, signer.as_ref().map(|(id, k)| (id.as_str(), k)));
+            std::fs::create_dir_all(&out)?;
+            std::fs::write(out.join(&release.package.file), &bytes)?;
+            std::fs::write(out.join("hook.json"), serde_json::to_string_pretty(&release)?)?;
+            println!(
+                "{} {} → {} ({} bytes, sha256 {}{})",
+                manifest.id,
+                manifest.version,
+                out.join(&release.package.file).display(),
+                bytes.len(),
+                release.package.sha256,
+                if signer.is_some() { ", signed" } else { "" }
+            );
+        }
+        Some("hook-verify") => {
+            let bytes = std::fs::read(args.get(1).context("hook-verify <package> <hook.json>")?)?;
+            let release: hooks::HookReleaseManifest = serde_json::from_str(&std::fs::read_to_string(
+                args.get(2).context("hook-verify <package> <hook.json>")?,
+            )?)?;
+            hooks::verify(&bytes, &release, &verify_keys()?)?;
+            println!("ok: sha256 {}", release.package.sha256);
+        }
+        Some("hook-install") => {
+            let src = PathBuf::from(args.get(1).context("hook-install <source-dir>")?);
+            let root = match flag(&args, "--root")? {
+                Some(r) => r,
+                None => hooks::user_root().context("no Kit settings folder on this computer; pass --root")?,
+            };
+            let (manifest, bytes) = hooks::pack(&src)?;
+            // A local build is the developer's own code: sign it with the
+            // configured key, or a throwaway key trusted for this install only.
+            let (key_id, key) = signing_key()?.unwrap_or_else(|| {
+                let mut seed = [0u8; 32];
+                let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+                seed[..16].copy_from_slice(&nanos.to_le_bytes());
+                seed[16..20].copy_from_slice(&std::process::id().to_le_bytes());
+                ("local".into(), ed25519_dalek::SigningKey::from_bytes(&package::sha256_bytes(&seed)))
+            });
+            let keys = vec![package::PublisherKey {
+                key_id: key_id.clone(),
+                public_key: base64::engine::general_purpose::STANDARD.encode(key.verifying_key().to_bytes()),
+            }];
+            let release = hooks::release_manifest(&src, &manifest, &bytes, Some((&key_id, &key)));
+            hooks::install(
+                &root,
+                &release,
+                &bytes,
+                &keys,
+                &format!("local build of {}", src.display()),
+                &kit_circuit::manifest::kit_version(),
+                None,
+            )?;
+            println!("installed {} {} into {}", manifest.id, manifest.version, root.join(&manifest.id).display());
+        }
+        Some("hook-uninstall") => {
+            let id = args.get(1).context("hook-uninstall <id>")?;
+            let root = match flag(&args, "--root")? {
+                Some(r) => r,
+                None => hooks::user_root().context("no Kit settings folder on this computer; pass --root")?,
+            };
+            hooks::uninstall(&root, id)?;
+            println!("removed {id}");
+        }
         _ => bail!(
-            "usage: kit-circuit pack <dir> [--out <dir>] | check <dir> | verify <package> <circuit.json> | install <dir> <project> | check-native <project> <id>"
+            "usage: kit-circuit pack <dir> [--out <dir>] | check <dir> | verify <package> <circuit.json> | install <dir> <project> | check-native <project> <id> | hook-pack <dir> [--out <dir>] | hook-verify <package> <hook.json> | hook-install <dir> [--root <dir>] | hook-uninstall <id> [--root <dir>]"
         ),
     }
     Ok(())

@@ -50,6 +50,10 @@ pub fn file_name(id: &str, version: &str) -> String {
     format!("{id}-{version}.{EXTENSION}")
 }
 
+pub fn sha256_bytes(bytes: &[u8]) -> [u8; 32] {
+    Sha256::digest(bytes).into()
+}
+
 pub fn sha256_hex(bytes: &[u8]) -> String {
     hex(&Sha256::digest(bytes))
 }
