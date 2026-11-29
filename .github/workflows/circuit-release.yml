@@ -6,6 +6,12 @@ name: Circuit release
 on:
   push:
     tags: ["circuit/*/v*"]
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Existing Circuit tag to publish
+        required: true
+        type: string
 
 permissions:
   contents: write
@@ -27,7 +33,7 @@ jobs:
         id: tag
         shell: bash
         run: |
-          tag="${GITHUB_REF_NAME}"                 # circuit/multiplayer/v0.1.0
+          tag="${{ inputs.release_tag || github.ref_name }}" # circuit/multiplayer/v0.1.0
           name="$(echo "$tag" | cut -d/ -f2)"
           version="${tag##*/v}"
           dir="circuit/$name"
@@ -36,6 +42,7 @@ jobs:
           if [ "$manifest_version" != "$version" ]; then
             echo "::error::tag says $version but $dir/circuit.toml says $manifest_version"; exit 1
           fi
+          echo "release_tag=$tag" >> "$GITHUB_OUTPUT"
           echo "dir=$dir" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
@@ -65,6 +72,6 @@ jobs:
           notes="${{ steps.tag.outputs.dir }}/NOTES.md"
           prerelease=""
           grep -q '^channel = "stable"' "${{ steps.tag.outputs.dir }}/circuit.toml" || prerelease="--prerelease"
-          gh release create "$GITHUB_REF_NAME" dist/* \
+          gh release create "${{ steps.tag.outputs.release_tag }}" dist/* \
             --title "$(sed -n 's/^name = "\(.*\)"/\1/p' "${{ steps.tag.outputs.dir }}/circuit.toml" | head -1) ${{ steps.tag.outputs.version }}" \
             --notes-file "$notes" --latest=false $prerelease
