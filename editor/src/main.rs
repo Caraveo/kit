@@ -277,6 +277,8 @@ struct EditorApp {
     /// What the window's pointer is set to (scripts can lock / hide it).
     pointer: kit::engine::winit_input::Pointer,
     mcp: Option<mcp::McpProcess>,
+    /// What `sync_mcp` last looked at (project, circuits.lock time, settings).
+    mcp_checked: Option<(PathBuf, Option<std::time::SystemTime>, bool, bool)>,
 }
 
 // ------------------------------------------------------------- recent projects
@@ -558,36 +560,45 @@ impl EditorApp {
 
     }
 
+    /// Run the MCP Circuit's server while the open project has it installed,
+    /// enabled and set to start automatically. Cheap per frame: it only looks
+    /// again when the project, its circuits.lock or its MCP settings change,
+    /// and never retries a failed start in a loop. Without the Circuit nothing
+    /// runs and nothing is reported (MCP is optional).
     fn sync_mcp(&mut self) {
-        let desired = self.editor.project.as_ref().and_then(|project| {
-            let installed = kit_circuit::install::installed(project.root())
-                .ok()
-                .is_some_and(|circuits| circuits.iter().any(|c| c.lock.id == "kit.mcp"));
-            (installed && project.config.mcp.enabled && project.config.mcp.auto_start).then(|| project.root().to_path_buf())
+        let key = self.editor.project.as_ref().map(|project| {
+            let lock = project.root().join("circuits.lock");
+            let stamp = std::fs::metadata(&lock).and_then(|m| m.modified()).ok();
+            (project.root().to_path_buf(), stamp, project.config.mcp.enabled, project.config.mcp.auto_start)
         });
-
+        let exited = self.mcp.as_mut().is_some_and(|process| process.exited().unwrap_or(true));
+        if key == self.mcp_checked && !exited {
+            return;
+        }
+        if exited {
+            log::info!("the MCP server stopped");
+        }
+        self.mcp_checked = key.clone();
+        let desired = key.and_then(|(root, _, enabled, auto_start)| {
+            (enabled && auto_start && mcp::circuit_enabled(&root)).then_some(root)
+        });
         if let Some(process) = &mut self.mcp {
-            let same_project = desired.as_deref().is_some_and(|root| process.is_for(root));
-            let exited = process.exited().unwrap_or(true);
-            if !same_project || exited {
+            if exited || !desired.as_deref().is_some_and(|root| process.is_for(root)) {
                 process.stopped();
                 self.mcp = None;
             }
         }
-        if self.mcp.is_none() {
-            if let Some(root) = desired {
-                match mcp::McpProcess::start(&root) {
-                    Ok(process) => {
-                        self.editor.notify(format!("MCP running at {}", process.address));
-                        match mcp::executable().and_then(|executable| mcp_clients::install(&root, &executable)) {
-                            Ok(()) => {}
-                            Err(error) => self.editor.report(Err(error.context("configuring AI clients for Kit MCP"))),
-                        }
-                        self.mcp = Some(process);
-                    }
-                    Err(error) => self.editor.report(Err(error.context("starting project MCP"))),
+        let (None, Some(root)) = (&self.mcp, desired) else { return };
+        match mcp::McpProcess::start(&root) {
+            Ok(process) => {
+                self.editor.notify(format!("MCP running at {}", process.address));
+                if let Err(error) = mcp_clients::install(&root, &process.executable) {
+                    log::warn!("configuring AI clients for Kit MCP: {error:#}");
                 }
+                self.mcp = Some(process);
             }
+            // Optional Circuit: log it, don't interrupt the developer.
+            Err(error) => log::info!("MCP Circuit server not started: {error:#}"),
         }
     }
 
@@ -1293,6 +1304,7 @@ fn run(project: Option<PathBuf>, auto: Automation) -> Result<()> {
         title: String::new(),
         pointer: Default::default(),
         mcp: None,
+        mcp_checked: None,
     };
     let mut builder = EventLoop::builder();
     #[cfg(target_os = "linux")]

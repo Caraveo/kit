@@ -25,14 +25,14 @@ cargo build --release --locked --target wasm32-unknown-unknown -p kit_web
 case "$(uname -s)" in
 Linux)
   step "Linux x86_64"
-  cargo build --release --locked -p kit-editor -p kit-player -p kit_mcp
+  cargo build --release --locked -p kit-editor -p kit-player
   install -Dm755 target/release/kit-player dist/players/linux/kit-player
 
   WINDOWS=0
   if command -v x86_64-w64-mingw32-gcc >/dev/null; then
     step "Windows x86_64 (mingw-w64)"
     target x86_64-pc-windows-gnu
-    cargo build --release --locked --target x86_64-pc-windows-gnu -p kit-editor -p kit-player -p kit_mcp
+    cargo build --release --locked --target x86_64-pc-windows-gnu -p kit-editor -p kit-player
     install -Dm755 target/x86_64-pc-windows-gnu/release/kit-player.exe dist/players/windows/kit-player.exe
     WINDOWS=1
   else
@@ -58,7 +58,7 @@ Darwin)
     fi
     step "Mac $A"
     target "$T"
-    cargo build --release --locked --target "$T" -p kit-editor -p kit-player -p kit_mcp
+    cargo build --release --locked --target "$T" -p kit-editor -p kit-player
     BUILT+=("$T")
   done
   [ ${#BUILT[@]} -gt 0 ] || { echo "nothing built" >&2; exit 1; }

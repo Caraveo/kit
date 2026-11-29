@@ -11,14 +11,20 @@ Run it from a Kit project with:
 cargo run -p kit_mcp -- --stdio
 ```
 
-The editor uses the shared project-scoped endpoint automatically:
+MCP is a Circuit, not part of Kit: Kit's packages don't include `kit-mcp`.
+The editor runs the server only when the open project has the MCP Circuit
+installed and enabled, and only the Circuit's own signed server for this
+computer (its native entry, verified like every native Circuit before it runs).
+Without the Circuit nothing runs and no error is shown. When it runs, it uses
+the shared project-scoped endpoint:
 
 ```bash
 kit-mcp --tcp 127.0.0.1:42000 --project-root /path/to/project
 ```
 
 The editor starts and stops that process when `Enable local MCP` and `Start MCP
-automatically` are enabled. Switching projects or changing either setting
+automatically` are enabled (shown in Project Settings once the Circuit is
+installed). Switching projects or changing either setting
 restarts or stops the process immediately. The endpoint binds only to
 `127.0.0.1`; it is not reachable from other machines.
 
