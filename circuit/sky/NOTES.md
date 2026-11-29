@@ -1,5 +1,11 @@
 # Sky Circuit
 
+## 0.1.4
+
+- Repackaged for the Kit 0.1.4 release.
+- A Sky component on a disabled object, or switched off with the inspector's
+  Disabled box, is ignored.
+
 ## 0.1.3
 
 - Repackaged for the Kit 0.1.3 release.

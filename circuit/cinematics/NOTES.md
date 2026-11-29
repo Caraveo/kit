@@ -1,5 +1,11 @@
 # Cinematics release notes
 
+## 0.1.4
+
+- Repackaged for the Kit 0.1.4 release.
+- Cinematic components on disabled objects, or switched off with the
+  inspector's Disabled box, are ignored.
+
 ## 0.1.3
 
 - Repackaged for the Kit 0.1.3 release.

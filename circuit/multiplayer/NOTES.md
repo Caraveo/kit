@@ -1,6 +1,8 @@
-# Multiplayer 0.1.3 (beta)
+# Multiplayer 0.1.4 (beta)
 
-- Repackaged for the Kit 0.1.3 release.
+- Repackaged for the Kit 0.1.4 release.
+- Disabled objects and Realtime components switched off with the inspector's
+  Disabled box don't join the session.
 
 - **Realtime Sync component:** + Add component → Circuits → Realtime Sync.
   Choose what an object shares: position, rotation, scale, velocity,

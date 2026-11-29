@@ -1,10 +1,17 @@
-# Hook Manager 0.1.0
+# Hook Manager 0.1.4
 
-Initial Hook Manager Circuit release.
+First release, synchronized with Kit 0.1.4.
 
-- Discovers platform Hooks through the authenticated Circuit API.
-- Keeps platform Hooks separate from engine Modules and Circuits.
-- Uses the existing Circuit package verification and atomic project installation
-  infrastructure.
+- Platform Hooks live in `hook/<platform>` and keep their own `hook.toml`;
+  they are distinct from engine Modules and Circuits.
+- Hook packages (`.kithook` + `hook.json`) are packed deterministically and
+  verified by size, SHA-256 and a Hook-specific publisher signature, which is
+  required for Hooks that ship an exporter.
+- Hooks install atomically per user (never inside a project) and only the
+  declared exporter is made executable; nothing runs during installation.
+- Hooks describe their project settings with a config schema that Kit draws
+  natively, and drive exports through a staged protocol (validate, package,
+  preview, upload, sign-in, sign-out) with readiness checks and progress.
+- External Hook exporters run only in projects that enable this Circuit.
 - Platform-specific publishing actions remain capability-aware and require
   explicit developer approval.

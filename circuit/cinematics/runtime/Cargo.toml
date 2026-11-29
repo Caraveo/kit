@@ -1,6 +1,6 @@
 [package]
 name = "kit_cinematics"
-version = "0.1.0"
+version = "0.1.4"
 edition.workspace = true
 rust-version.workspace = true
 description = "The Cinematics Circuit in Kit's game runtime: plays camera shots with cuts, blends, paths, captions, letterbox and fades. Does nothing unless the project has the Circuit installed and enabled."

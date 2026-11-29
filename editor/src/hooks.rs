@@ -377,7 +377,7 @@ mod tests {
     #[test]
     fn steam_declares_capabilities_without_an_exporter() {
         let steam = parse(include_str!("../../hook/steam/hook.toml"), None).unwrap();
-        assert_eq!(steam.version, Some("0.1.0"));
+        assert_eq!(steam.version, Some("0.1.4"));
         assert_eq!(steam.kit, Some(">=0.1.3, <0.2.0"));
         assert_eq!(steam.capabilities.export_targets, ["steam"]);
         assert!(steam.capabilities.rex_authentication);

@@ -2532,7 +2532,7 @@ checksum = "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
 
 [[package]]
 name = "kit"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "anyhow",
  "glam 0.34.3",
@@ -2563,7 +2563,7 @@ dependencies = [
 
 [[package]]
 name = "kit-editor"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "ab_glyph",
  "anyhow",
@@ -2597,7 +2597,7 @@ dependencies = [
 
 [[package]]
 name = "kit-launcher-core"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "anyhow",
  "flate2",
@@ -2611,7 +2611,7 @@ dependencies = [
 
 [[package]]
 name = "kit-player"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "anyhow",
  "env_logger",
@@ -2624,7 +2624,7 @@ dependencies = [
 
 [[package]]
 name = "kit-store"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "eframe",
  "kit-launcher-core",
@@ -2632,7 +2632,7 @@ dependencies = [
 
 [[package]]
 name = "kit_audio"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "anyhow",
  "cpal",
@@ -2650,7 +2650,7 @@ dependencies = [
 
 [[package]]
 name = "kit_cinematics"
-version = "0.1.0"
+version = "0.1.4"
 dependencies = [
  "glam 0.34.3",
  "kit_core",
@@ -2667,7 +2667,7 @@ dependencies = [
 
 [[package]]
 name = "kit_circuit"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -2687,7 +2687,7 @@ dependencies = [
 
 [[package]]
 name = "kit_collider"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "glam 0.34.3",
  "kit_core",
@@ -2700,7 +2700,7 @@ dependencies = [
 
 [[package]]
 name = "kit_core"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "kit_ecs",
  "log",
@@ -2708,7 +2708,7 @@ dependencies = [
 
 [[package]]
 name = "kit_diagram"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "anyhow",
  "glam 0.34.3",
@@ -2727,11 +2727,11 @@ dependencies = [
 
 [[package]]
 name = "kit_ecs"
-version = "0.1.3"
+version = "0.1.4"
 
 [[package]]
 name = "kit_engine"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "anyhow",
  "glam 0.34.3",
@@ -2768,7 +2768,7 @@ dependencies = [
 
 [[package]]
 name = "kit_export_security"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -2780,7 +2780,7 @@ dependencies = [
 
 [[package]]
 name = "kit_fog"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "glam 0.34.3",
  "kit_collider",
@@ -2792,7 +2792,7 @@ dependencies = [
 
 [[package]]
 name = "kit_gamedata"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "anyhow",
  "kit_core",
@@ -2805,7 +2805,7 @@ dependencies = [
 
 [[package]]
 name = "kit_gamesys"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "anyhow",
  "glam 0.34.3",
@@ -2820,7 +2820,7 @@ dependencies = [
 
 [[package]]
 name = "kit_graphics"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "anyhow",
  "ash",
@@ -2835,7 +2835,7 @@ dependencies = [
 
 [[package]]
 name = "kit_hook_sdk"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "serde",
  "serde_json",
@@ -2844,7 +2844,7 @@ dependencies = [
 
 [[package]]
 name = "kit_input"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "glam 0.34.3",
  "kit_core",
@@ -2852,7 +2852,7 @@ dependencies = [
 
 [[package]]
 name = "kit_light"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "glam 0.34.3",
  "kit_ecs",
@@ -2862,7 +2862,7 @@ dependencies = [
 
 [[package]]
 name = "kit_mcp"
-version = "0.1.0"
+version = "0.1.4"
 dependencies = [
  "anyhow",
  "kit_circuit",
@@ -2874,7 +2874,7 @@ dependencies = [
 
 [[package]]
 name = "kit_multiplayer"
-version = "0.1.0"
+version = "0.1.4"
 dependencies = [
  "anyhow",
  "glam 0.34.3",
@@ -2893,7 +2893,7 @@ dependencies = [
 
 [[package]]
 name = "kit_particles"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "glam 0.34.3",
  "kit_core",
@@ -2904,7 +2904,7 @@ dependencies = [
 
 [[package]]
 name = "kit_path"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "glam 0.34.3",
  "kit_collider",
@@ -2917,7 +2917,7 @@ dependencies = [
 
 [[package]]
 name = "kit_physics"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "glam 0.34.3",
  "kit_collider",
@@ -2929,7 +2929,7 @@ dependencies = [
 
 [[package]]
 name = "kit_post"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "bytemuck",
  "glam 0.34.3",
@@ -2943,7 +2943,7 @@ dependencies = [
 
 [[package]]
 name = "kit_preview"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "anyhow",
  "glam 0.34.3",
@@ -2955,7 +2955,7 @@ dependencies = [
 
 [[package]]
 name = "kit_radiance"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -2969,7 +2969,7 @@ dependencies = [
 
 [[package]]
 name = "kit_realtime"
-version = "0.1.0"
+version = "0.1.4"
 dependencies = [
  "anyhow",
  "glam 0.34.3",
@@ -2982,7 +2982,7 @@ dependencies = [
 
 [[package]]
 name = "kit_render"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -3009,7 +3009,7 @@ dependencies = [
 
 [[package]]
 name = "kit_resource"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -3023,7 +3023,7 @@ dependencies = [
 
 [[package]]
 name = "kit_rex"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "anyhow",
  "kit_diagram",
@@ -3037,7 +3037,7 @@ dependencies = [
 
 [[package]]
 name = "kit_rigg"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "glam 0.34.3",
  "kit_core",
@@ -3052,7 +3052,7 @@ dependencies = [
 
 [[package]]
 name = "kit_scene"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "glam 0.34.3",
  "kit_core",
@@ -3062,7 +3062,7 @@ dependencies = [
 
 [[package]]
 name = "kit_script"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "glam 0.34.3",
  "kit_core",
@@ -3077,7 +3077,7 @@ dependencies = [
 
 [[package]]
 name = "kit_shaders_compiler"
-version = "0.1.0"
+version = "0.1.4"
 dependencies = [
  "anyhow",
  "kit_graphics",
@@ -3088,7 +3088,7 @@ dependencies = [
 
 [[package]]
 name = "kit_shaders_editor"
-version = "0.1.0"
+version = "0.1.4"
 dependencies = [
  "eframe",
  "egui",
@@ -3103,7 +3103,7 @@ dependencies = [
 
 [[package]]
 name = "kit_shadow"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -3118,7 +3118,7 @@ dependencies = [
 
 [[package]]
 name = "kit_sky"
-version = "0.1.0"
+version = "0.1.4"
 dependencies = [
  "glam 0.34.3",
  "kit_core",
@@ -3134,7 +3134,7 @@ dependencies = [
 
 [[package]]
 name = "kit_voxel"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "glam 0.34.3",
  "kit_core",
@@ -3149,7 +3149,7 @@ dependencies = [
 
 [[package]]
 name = "kit_web"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -3182,11 +3182,11 @@ dependencies = [
 
 [[package]]
 name = "kit_x"
-version = "0.1.3"
+version = "0.1.4"
 
 [[package]]
 name = "kit_xui"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "anyhow",
  "bytemuck",

@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.1.4: Hook Manager, enable/disable switches and Driftstone
+
+- Synchronized the Kit engine and all seven official Circuits at version 0.1.4; the Hook Manager Circuit (`kit.hook-manager`) joins the synchronized set.
+- Every object has an Enabled box (on by default) and every component a Disabled box (off by default) in the inspector, with right-click Enable/Disable in the hierarchy and on component titles. Both are saved with scenes (only when switched off, so existing scenes are unchanged), covered by undo, and honored by every system: rendering and picking, lights, cameras, audio, paths, post volumes, diagrams, scripts, colliders and physics, particles, fog, rigs, shadows, interfaces and Circuit components.
+- Hook Manager foundation: platform Hooks moved to `hook/<platform>`; the Hook SDK parses `hook.toml` directly and defines config schemas (forms Kit draws natively) and a staged export protocol with readiness checks; Hook packages are verified (checksum and Hook-specific signatures, required for exporters) and installed atomically per user; `kit-circuit` gains `hook-pack`, `hook-verify`, `hook-install` and `hook-uninstall`; the Export wizard reloads installed Hooks and only runs external exporters in projects that enable the Hook Manager.
+- Added the `kit_voxel` module and two examples: Driftstone (a block-building survival sandbox in an asteroid field) and Kit Showcase.
+- MCP is now only a Circuit: Kit's packages no longer include `kit-mcp`, and the editor runs the server only from a project's installed, enabled MCP Circuit, without errors when it isn't installed. The MCP check no longer reads the disk every frame.
+- Removed the Open example feature; Kit's packages no longer bundle the example project.
+- Fixed water sampling an unwritten ray-traced reflection image, which could drop its green channel (and made the shoreline render test fail).
+
 ## v0.1.3: Volumetric shadows and release fixes
 
 - Synchronized the Kit engine and all six official Circuits at version 0.1.3.
