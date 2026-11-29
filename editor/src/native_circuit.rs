@@ -102,6 +102,15 @@ mod tests {
         std::fs::write(project.join("kit.project"), "").unwrap();
         let platform = kit_circuit::manifest::host_platform();
         let arch = std::env::consts::ARCH;
+        // The fixture library is built with the default `rustc`; when these
+        // tests are cross-built (e.g. Intel macOS on Apple Silicon) it can't be
+        // loaded, so the check runs on native builds only.
+        let host = std::process::Command::new("rustc").arg("-vV").output().ok();
+        let host = host.map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
+        if !host.lines().any(|l| l.starts_with("host: ") && l.contains(arch)) {
+            eprintln!("skipped: rustc doesn't build for {arch} here");
+            return;
+        }
         let filename = if cfg!(windows) {
             "test.dll"
         } else if cfg!(target_os = "macos") {
