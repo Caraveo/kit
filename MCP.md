@@ -3,6 +3,7 @@
 **Repository:** https://github.com/caraveo/kit  
 **Product:** KIT Intelligence  
 **Protocol:** Model Context Protocol (MCP)  
+**Distribution:** the MCP Circuit (`kit.mcp`), installed per project  
 **Engine Interface:** KIT Automation API  
 **Execution Interface:** KIT CLI
 
@@ -28,7 +29,15 @@ KIT must not require developers to use a specific AI provider, model, subscripti
 
 The developer brings their own intelligence. KIT provides the capabilities.
 
-This must be a fundamental engine-level developer interface, not an optional Circuit.
+KIT Intelligence is delivered as the **MCP Circuit** (`kit.mcp`): an optional Circuit that developers install per project through the Circuit Manager. Kit itself does not ship, build or start an MCP server. The engine-level piece is the KIT Automation API, which the editor and CLI share and which the MCP Circuit's server calls.
+
+### MCP is a Circuit
+
+- Kit's packages never include `kit-mcp`. The server program is the MCP Circuit's own signed native entry for each platform, downloaded with a Kit (REX) sign-in like every Circuit.
+- The editor runs the server only when the open project has the MCP Circuit installed and enabled, and MCP is enabled in Project Settings. It verifies the Circuit's signed package before running it, exactly like other native Circuits.
+- Without the Circuit (or with it disabled, or without a server for this computer), nothing runs and no MCP error is shown. MCP settings appear only once the Circuit is installed.
+- Checking for the Circuit is cheap and event-driven (project, `circuits.lock` or settings changes), never a per-frame disk read or restart loop.
+- Installing, updating, disabling or removing the MCP Circuit is non-destructive to the project, like every Circuit.
 
 ## 2. Mandatory Architectural Rules
 
@@ -77,7 +86,7 @@ Implement the following logical layers:
 External AI Agents
         |
         v
-KIT MCP Server
+KIT MCP Server  (MCP Circuit, installed per project)
         |
         v
 KIT Automation API
@@ -648,7 +657,7 @@ Do not silently generate empty screenshots.
 
 ## 20. Editor Integration
 
-Add an AI Connections or Intelligence section to KIT's existing editor.
+When the MCP Circuit is installed and enabled for the open project, add an AI Connections or Intelligence section to KIT's existing editor. Without the Circuit, the editor shows no MCP interface and reports no MCP errors.
 
 This is not an embedded AI chatbot.
 
@@ -904,7 +913,7 @@ Never silently discard existing developer work.
 
 ## 28. AI Client Integration
 
-Provide tested configuration instructions for compatible AI clients.
+Provide tested configuration instructions for compatible AI clients. The `kit` command below stands for the MCP Circuit's installed server program; it exists only after the developer installs the MCP Circuit, and Kit configures AI clients only for projects where the developer enabled MCP.
 
 ### OpenAI Codex
 
@@ -1071,7 +1080,8 @@ Do not mark a phase complete until its functionality has been verified.
 
 The implementation is successful when:
 
-- An external AI agent can connect to KIT using MCP.
+- An external AI agent can connect to KIT using MCP once the MCP Circuit is installed and enabled.
+- Without the MCP Circuit, Kit runs no MCP server, ships no MCP binary and shows no MCP errors.
 - The agent can discover actual engine capabilities.
 - The agent can create and modify scenes.
 - The agent can discover and configure registered components.
