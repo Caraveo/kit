@@ -180,7 +180,7 @@ pub struct Entry {
     pub native: BTreeMap<String, String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ConfigField {
     /// `string`, `integer`, `number`, `boolean`, `url`, `choice` or `color` (hex RGB).
@@ -204,6 +204,31 @@ pub struct ConfigField {
     /// Never written to the project file (e.g. keys); set per machine.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub secret: bool,
+}
+
+impl PartialEq for ConfigField {
+    fn eq(&self, other: &Self) -> bool {
+        self.kind == other.kind
+            && defaults_equal(self.default.as_ref(), other.default.as_ref(), &self.kind)
+            && self.label == other.label
+            && self.description == other.description
+            && self.options == other.options
+            && self.min == other.min
+            && self.max == other.max
+            && self.secret == other.secret
+    }
+}
+
+fn defaults_equal(a: Option<&toml::Value>, b: Option<&toml::Value>, kind: &str) -> bool {
+    match (a, b) {
+        (Some(toml::Value::Integer(a)), Some(toml::Value::Float(b)))
+        | (Some(toml::Value::Float(b)), Some(toml::Value::Integer(a)))
+            if kind == "number" =>
+        {
+            *a as f64 == *b
+        }
+        _ => a == b,
+    }
 }
 
 impl Manifest {
@@ -499,6 +524,14 @@ runtime = ["scripts/Multiplayer.x"]
         assert_eq!(manifest.config["tint"].default_json(), "#d9fff2");
         assert!(Manifest::parse(&text.replace("#d9fff2", "#zzfff2")).is_err());
         assert!(Manifest::parse(&text.replace("#d9fff2", "#fff")).is_err());
+    }
+
+    #[test]
+    fn number_defaults_match_across_toml_and_json() {
+        let text = format!("{SAMPLE}\n[config.duration]\ntype = \"number\"\ndefault = 3.0\n");
+        let manifest = Manifest::parse(&text).unwrap();
+        let published: Manifest = serde_json::from_str(&serde_json::to_string(&manifest).unwrap()).unwrap();
+        assert_eq!(manifest, published);
     }
 
     #[test]
