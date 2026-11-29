@@ -1,8 +1,8 @@
 //! **Hooks**: Kit's export platform modules, one folder per platform
-//! (`hooks/<id>/hook.toml`; see hooks/README.md in the repository).
+//! (`hook/<id>/hook.toml`; see hook/README.md in the repository).
 //!
-//! The manifests in the repository's `hooks/` folder are built into the
-//! editor. A hook installed next to the editor (`hooks/<id>/`) replaces the
+//! The manifests in the repository's `hook/` folder are built into the
+//! editor. A hook installed next to the editor (`hook/<id>/`) replaces the
 //! built-in one with the same id, which is how a licensed platform (a
 //! "Request access" console) gains an exporter.
 
@@ -168,17 +168,17 @@ struct ExportSection {
 
 /// The repository's hook manifests, built in.
 const BUILTIN: &[&str] = &[
-    include_str!("../../hooks/linux/hook.toml"),
-    include_str!("../../hooks/windows/hook.toml"),
-    include_str!("../../hooks/mac/hook.toml"),
-    include_str!("../../hooks/steam/hook.toml"),
-    include_str!("../../hooks/web/hook.toml"),
-    include_str!("../../hooks/android/hook.toml"),
-    include_str!("../../hooks/ios/hook.toml"),
-    include_str!("../../hooks/xbox/hook.toml"),
-    include_str!("../../hooks/ps5/hook.toml"),
-    include_str!("../../hooks/ps4/hook.toml"),
-    include_str!("../../hooks/switch/hook.toml"),
+    include_str!("../../hook/linux/hook.toml"),
+    include_str!("../../hook/windows/hook.toml"),
+    include_str!("../../hook/mac/hook.toml"),
+    include_str!("../../hook/steam/hook.toml"),
+    include_str!("../../hook/web/hook.toml"),
+    include_str!("../../hook/android/hook.toml"),
+    include_str!("../../hook/ios/hook.toml"),
+    include_str!("../../hook/xbox/hook.toml"),
+    include_str!("../../hook/ps5/hook.toml"),
+    include_str!("../../hook/ps4/hook.toml"),
+    include_str!("../../hook/switch/hook.toml"),
 ];
 
 fn leak(s: String) -> &'static str {
@@ -260,9 +260,9 @@ pub fn parse(text: &str, dir: Option<&Path>) -> Result<Platform> {
 
 /// Where installed hooks live, next to the editor.
 pub fn install_dirs(bin_dir: &Path) -> Vec<PathBuf> {
-    let mut dirs = vec![bin_dir.join("hooks"), bin_dir.join("../Resources/hooks"), bin_dir.join("../share/kit/hooks")];
+    let mut dirs = vec![bin_dir.join("hook"), bin_dir.join("../Resources/hook"), bin_dir.join("../share/kit/hook")];
     if let Some(config) = crate::export::config_dir() {
-        dirs.push(config.join("hooks"));
+        dirs.push(config.join("hook"));
     }
 
     dirs
@@ -376,7 +376,7 @@ mod tests {
 
     #[test]
     fn steam_declares_capabilities_without_an_exporter() {
-        let steam = parse(include_str!("../../hooks/steam/hook.toml"), None).unwrap();
+        let steam = parse(include_str!("../../hook/steam/hook.toml"), None).unwrap();
         assert_eq!(steam.version, Some("0.1.0"));
         assert_eq!(steam.kit, Some(">=0.1.3, <0.2.0"));
         assert_eq!(steam.capabilities.export_targets, ["steam"]);

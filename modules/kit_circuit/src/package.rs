@@ -80,7 +80,7 @@ pub fn check_relative(path: &str) -> Result<()> {
 
 /// Files that go into a package: everything under `dir` except hidden files
 /// and build output, sorted so packing is reproducible.
-fn package_files(dir: &Path) -> Result<Vec<PathBuf>> {
+pub(crate) fn package_files(dir: &Path) -> Result<Vec<PathBuf>> {
     fn walk(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
         let mut entries: Vec<_> = std::fs::read_dir(dir)?.collect::<std::io::Result<_>>()?;
         entries.sort_by_key(|e| e.file_name());
@@ -196,6 +196,13 @@ pub fn verify(bytes: &[u8], release: &ReleaseManifest, keys: &[PublisherKey]) ->
     if !release.manifest.entry.native.is_empty() && p.signature.is_none() {
         bail!("native Circuit releases must be signed by their publisher");
     }
+    let c = &release.manifest.circuit;
+    check_signature(&signed_message(&c.id, &c.version, &actual), p, keys)
+}
+
+/// Check a package's publisher signature over `message` against the keys the
+/// registry vouches for. Shared by Circuit and Hook packages.
+pub(crate) fn check_signature(message: &[u8], p: &PackageInfo, keys: &[PublisherKey]) -> Result<()> {
     match (&p.signature, keys.is_empty()) {
         (None, true) => Ok(()),
         (None, false) => bail!("this publisher signs its releases but this one has no signature"),
@@ -212,8 +219,7 @@ pub fn verify(bytes: &[u8], release: &ReleaseManifest, keys: &[PublisherKey]) ->
                 b64.decode(&key.public_key)?.try_into().map_err(|_| anyhow::anyhow!("bad public key"))?;
             let sig: [u8; 64] = b64.decode(sig)?.try_into().map_err(|_| anyhow::anyhow!("bad signature"))?;
             let vk = ed25519_dalek::VerifyingKey::from_bytes(&pk)?;
-            let c = &release.manifest.circuit;
-            vk.verify_strict(&signed_message(&c.id, &c.version, &actual), &ed25519_dalek::Signature::from_bytes(&sig))
+            vk.verify_strict(message, &ed25519_dalek::Signature::from_bytes(&sig))
                 .context("signature check failed: this package was not signed by its publisher")
         }
     }
@@ -222,6 +228,13 @@ pub fn verify(bytes: &[u8], release: &ReleaseManifest, keys: &[PublisherKey]) ->
 /// Unpack into `dest` (which must not exist yet) and return the manifest found
 /// inside. Only regular files and folders are written.
 pub fn extract(bytes: &[u8], dest: &Path) -> Result<Manifest> {
+    unpack(bytes, dest)?;
+    Manifest::load(dest).context("the package has no valid circuit.toml at its root")
+}
+
+/// Unpack a package into `dest` (which must not exist yet). Only regular
+/// files and folders are written, all inside `dest`.
+pub(crate) fn unpack(bytes: &[u8], dest: &Path) -> Result<()> {
     if bytes.len() as u64 > MAX_PACKAGE_BYTES {
         bail!("package is larger than {} MB", MAX_PACKAGE_BYTES / 1024 / 1024);
     }
@@ -258,7 +271,7 @@ pub fn extract(bytes: &[u8], dest: &Path) -> Result<Manifest> {
             other => bail!("package entry {name} is a {other:?}; only files and folders are allowed"),
         }
     }
-    Manifest::load(dest).context("the package has no valid circuit.toml at its root")
+    Ok(())
 }
 
 /// Read the notes file named by the manifest from a source folder.

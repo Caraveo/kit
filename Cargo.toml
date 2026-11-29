@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["modules/*", "store/launcher", "store/launcher-core", "kit", "player", "editor", "web/player", "hooks/sdk", "circuit/multiplayer/sdk", "circuit/multiplayer/runtime", "circuit/cinematics/runtime", "circuit/shaders/compiler", "circuit/shaders/editor", "circuit/sky/runtime", "circuit/mcp/runtime"]
+members = ["modules/*", "store/launcher", "store/launcher-core", "kit", "player", "editor", "web/player", "hook/sdk", "circuit/multiplayer/sdk", "circuit/multiplayer/runtime", "circuit/cinematics/runtime", "circuit/shaders/compiler", "circuit/shaders/editor", "circuit/sky/runtime", "circuit/mcp/runtime"]
 
 [workspace.package]
 version = "0.1.3"
@@ -38,7 +38,7 @@ kit_circuit = { path = "modules/kit_circuit" }
 kit_export_security = { path = "modules/kit_export_security", default-features = false }
 kit_xui = { path = "modules/kit_xui" }
 kit_preview = { path = "modules/kit_preview" }
-kit_hook_sdk = { path = "hooks/sdk" }
+kit_hook_sdk = { path = "hook/sdk" }
 kit = { path = "kit" }
 
 ash = "0.38"

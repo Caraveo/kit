@@ -9,9 +9,9 @@ instead of updating only the local engine:
 
 1. Inspect the worktree and preserve existing code; never overwrite unrelated
    work.
-2. Update the Kit engine version and all six official Circuits:
-   `kit.cinematics`, `kit.mcp`, `kit.multiplayer`, `kit.publish`, `kit.shader`,
-   and `kit_sky`.
+2. Update the Kit engine version and all seven official Circuits:
+   `kit.cinematics`, `kit.hook-manager`, `kit.mcp`, `kit.multiplayer`,
+   `kit.publish`, `kit.shader`, and `kit_sky`.
 3. Keep Circuit manifests, package contents, release notes, and `Cargo.lock`
    consistent. Never install, reinstall, or upgrade Circuits automatically
    (in example projects, templates, or anywhere else) unless the owner states
@@ -23,7 +23,7 @@ instead of updating only the local engine:
    account, API, Circuit, documentation, and release links.
 6. Run the relevant tests, checks, packaging validation, and Circuit checks.
 7. Commit and push `origin main` without losing existing work.
-8. Create the Kit release and all six matching Circuit releases. The requested
+8. Create the Kit release and all seven matching Circuit releases. The requested
    Kit release must be the current GitHub latest release.
 9. Update the Snap release: set `version` in `snap/snapcraft.yaml` to the new
    Kit version (the snap downloads that GitHub release's Linux tarball, so this

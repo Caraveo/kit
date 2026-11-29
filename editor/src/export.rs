@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 pub use crate::hooks::{Access, Group, Platform};
 
-/// Every export platform: one per hook (`hooks/<id>`).
+/// Every export platform: one per hook (`hook/<id>`).
 pub fn platforms() -> &'static [Platform] {
     crate::hooks::all()
 }
@@ -371,7 +371,7 @@ impl ExportJob {
             }
             Availability::Hook(external) => return self.run_hook(external),
             Availability::RequestAccess => bail!(
-                "{} needs access from the platform holder. Apply at {}, then install the {} hook into hooks/{}/ next to Kit.",
+                "{} needs access from the platform holder. Apply at {}, then install the {} hook into hook/{}/ next to Kit.",
                 self.platform.name,
                 self.platform.request_url.unwrap_or("their developer portal"),
                 self.platform.name,
@@ -953,7 +953,7 @@ mod tests {
     #[test]
     fn external_hooks_require_an_enabled_hook_manager() {
         let temp = tempfile::tempdir().unwrap();
-        let hook_root = temp.path().join("hooks");
+        let hook_root = temp.path().join("hook");
         std::fs::create_dir_all(hook_root.join("steam")).unwrap();
         std::fs::write(
             hook_root.join("steam/hook.toml"),
