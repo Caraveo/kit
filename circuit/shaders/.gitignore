@@ -1,0 +1,2 @@
+# Native editor libraries are built by release CI (see circuit.toml [entry.native]).
+/native/

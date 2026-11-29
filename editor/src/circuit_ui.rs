@@ -56,6 +56,21 @@ pub(crate) fn is_enabled(id: &str) -> bool {
     ACTIVE.with_borrow(|a| a.circuits.iter().any(|circuit| circuit.circuit.id == id))
 }
 
+/// Does this enabled Circuit ship a native editor for this computer? (The
+/// same declarations `kit_circuit::native::prepare` requires to launch it.)
+pub(crate) fn has_native_editor(id: &str) -> bool {
+    let target = format!("{}-{}", kit_circuit::manifest::host_platform(), std::env::consts::ARCH);
+    ACTIVE.with_borrow(|a| {
+        a.circuits.iter().any(|m| {
+            let p = &m.circuit.permissions;
+            m.circuit.id == id
+                && p.iter().any(|x| x == "native")
+                && p.iter().any(|x| x == "editor.ui")
+                && m.entry.native.contains_key(&target)
+        })
+    })
+}
+
 // ------------------------------------------------------------------ components
 
 /// The "Circuits" part of "+ Add component".
@@ -271,7 +286,7 @@ pub fn settings_window(ctx: &egui::Context, ed: &mut Editor, win: &mut SettingsW
             Frame::new()
                 .fill(DIALOG_BG())
                 .stroke(Stroke::new(1.0, DIALOG_BORDER()))
-                .corner_radius(CornerRadius::same(15))
+                .corner_radius(CornerRadius::same(crate::theme::radius::DIALOG))
                 .inner_margin(Margin::same(18)),
         )
         .show(ctx, |ui| {

@@ -72,6 +72,60 @@ fn verify_keys() -> Result<Vec<package::PublisherKey>> {
     })
 }
 
+/// A signing key used once, for a local install of the developer's own build.
+fn throwaway_key() -> ed25519_dalek::SigningKey {
+    let mut seed = [0u8; 32];
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    seed[..16].copy_from_slice(&nanos.to_le_bytes());
+    seed[16..20].copy_from_slice(&std::process::id().to_le_bytes());
+    ed25519_dalek::SigningKey::from_bytes(&package::sha256_bytes(&seed))
+}
+
+/// If some `[entry.native]` files aren't built here, a copy of the source
+/// whose manifest lists only the ones that are (for local installs).
+fn local_native_subset(src: &std::path::Path) -> Result<Option<tempfile::TempDir>> {
+    let text = std::fs::read_to_string(src.join("circuit.toml"))?;
+    let mut doc: toml::Table = text.parse()?;
+    let Some(native) = doc.get_mut("entry").and_then(|e| e.get_mut("native")).and_then(|n| n.as_table_mut()) else {
+        return Ok(None);
+    };
+    let missing: Vec<String> = native
+        .iter()
+        .filter(|(_, path)| !path.as_str().is_some_and(|p| src.join(p).is_file()))
+        .map(|(target, _)| target.clone())
+        .collect();
+    if missing.is_empty() {
+        return Ok(None);
+    }
+    for target in &missing {
+        native.remove(target);
+    }
+    eprintln!("kit-circuit: not built here, left out of this local install: {}", missing.join(", "));
+    let tmp = tempfile::tempdir()?;
+    copy_source(src, tmp.path())?;
+    std::fs::write(tmp.path().join("circuit.toml"), toml::to_string_pretty(&doc)?)?;
+    Ok(Some(tmp))
+}
+
+fn copy_source(from: &std::path::Path, to: &std::path::Path) -> Result<()> {
+    std::fs::create_dir_all(to)?;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let n = name.to_string_lossy();
+        if n.starts_with('.') || n == "target" || n == "dist" {
+            continue;
+        }
+        let ty = entry.file_type()?;
+        if ty.is_dir() {
+            copy_source(&entry.path(), &to.join(&name))?;
+        } else if ty.is_file() {
+            std::fs::copy(entry.path(), to.join(&name))?;
+        }
+    }
+    Ok(())
+}
+
 fn run() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
@@ -137,8 +191,21 @@ fn run() -> Result<()> {
             if !project.join("kit.project").is_file() {
                 bail!("{} is not a Kit project (no kit.project)", project.display());
             }
-            let (manifest, bytes) = package::pack(&src)?;
-            let signer = signing_key()?;
+            // Native entries not built on this machine are left out of a
+            // local install (release CI builds every one).
+            let staged = local_native_subset(&src)?;
+            let pack_dir = staged.as_ref().map_or(src.as_path(), |t| t.path());
+            let (manifest, bytes) = package::pack(pack_dir)?;
+            // Native code must be signed: use the configured key, or a
+            // throwaway key trusted for this local install only.
+            let signer = match signing_key()? {
+                Some(s) => Some(s),
+                None if !manifest.entry.native.is_empty() => {
+                    eprintln!("kit-circuit: signing this local build's native code with a one-time key");
+                    Some(("local".to_owned(), throwaway_key()))
+                }
+                None => None,
+            };
             let keys = signer
                 .as_ref()
                 .map(|(key_id, key)| {
@@ -151,7 +218,7 @@ fn run() -> Result<()> {
             let release = package::release_manifest(
                 &manifest,
                 &bytes,
-                package::read_notes(&src, &manifest),
+                package::read_notes(pack_dir, &manifest),
                 signer.as_ref().map(|(id, key)| (id.as_str(), key)),
             );
             kit_circuit::install::install(
@@ -217,13 +284,7 @@ fn run() -> Result<()> {
             let (manifest, bytes) = hooks::pack(&src)?;
             // A local build is the developer's own code: sign it with the
             // configured key, or a throwaway key trusted for this install only.
-            let (key_id, key) = signing_key()?.unwrap_or_else(|| {
-                let mut seed = [0u8; 32];
-                let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
-                seed[..16].copy_from_slice(&nanos.to_le_bytes());
-                seed[16..20].copy_from_slice(&std::process::id().to_le_bytes());
-                ("local".into(), ed25519_dalek::SigningKey::from_bytes(&package::sha256_bytes(&seed)))
-            });
+            let (key_id, key) = signing_key()?.unwrap_or_else(|| ("local".into(), throwaway_key()));
             let keys = vec![package::PublisherKey {
                 key_id: key_id.clone(),
                 public_key: base64::engine::general_purpose::STANDARD.encode(key.verifying_key().to_bytes()),

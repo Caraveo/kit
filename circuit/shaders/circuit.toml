@@ -10,11 +10,23 @@ channel = "alpha"
 license = "MIT"
 kit = ">=0.0.8"
 platforms = ["linux", "macos", "windows"]
-architectures = ["any"]
-permissions = ["project.read", "project.write"]
+architectures = ["x86_64", "aarch64"]
+# native + editor.ui: the shader graph editor (Shaders button) is native code,
+# signed with the release and run only after the developer agrees.
+permissions = ["project.read", "project.write", "native", "editor.ui"]
 documentation = "https://github.com/caraveo/kit/tree/main/circuit/shaders"
 repository = "https://github.com/caraveo/kit"
 release_notes = "NOTES.md"
+
+# The shader graph editor (circuit/shaders/editor, kit_circuit_editor_main_v1)
+# built for each computer. Release CI builds and signs these; they are not
+# committed. `kit-circuit install` packs only the ones built locally.
+[entry.native]
+"linux-x86_64" = "native/linux-x86_64/libkit_shaders_editor.so"
+"linux-aarch64" = "native/linux-aarch64/libkit_shaders_editor.so"
+"macos-x86_64" = "native/macos-x86_64/libkit_shaders_editor.dylib"
+"macos-aarch64" = "native/macos-aarch64/libkit_shaders_editor.dylib"
+"windows-x86_64" = "native/windows-x86_64/kit_shaders_editor.dll"
 
 [[component]]
 id = "grass"

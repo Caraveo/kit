@@ -3,6 +3,11 @@ name: Circuit release
 # Push a tag like `circuit/multiplayer/v0.1.0` to package and publish that
 # Circuit, independently of Kit's own releases (which use `v*` tags). The
 # Circuit API registers new releases within the hour.
+#
+# Circuits that declare `[entry.native]` (e.g. the Shaders graph editor) have
+# their `editor` crate built as a library for every target first, placed at
+# the paths the manifest names. Native Circuits must be signed: set the
+# KIT_CIRCUIT_SIGNING_KEY and KIT_CIRCUIT_KEY_ID repository secrets.
 on:
   push:
     tags: ["circuit/*/v*"]
@@ -20,15 +25,15 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  publish:
+  tag:
     runs-on: ubuntu-22.04
+    outputs:
+      release_tag: ${{ steps.tag.outputs.release_tag }}
+      dir: ${{ steps.tag.outputs.dir }}
+      version: ${{ steps.tag.outputs.version }}
+      native_package: ${{ steps.tag.outputs.native_package }}
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          key: circuits
-
       - name: Read the tag
         id: tag
         shell: bash
@@ -42,26 +47,91 @@ jobs:
           if [ "$manifest_version" != "$version" ]; then
             echo "::error::tag says $version but $dir/circuit.toml says $manifest_version"; exit 1
           fi
+          native_package=""
+          if grep -q '^\[entry\.native\]' "$dir/circuit.toml"; then
+            test -f "$dir/editor/Cargo.toml" || { echo "::error::$dir declares native code but has no editor crate"; exit 1; }
+            native_package="$(sed -n 's/^name = "\(.*\)"/\1/p' "$dir/editor/Cargo.toml" | head -1)"
+          fi
           echo "release_tag=$tag" >> "$GITHUB_OUTPUT"
           echo "dir=$dir" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "native_package=$native_package" >> "$GITHUB_OUTPUT"
+
+  native:
+    needs: tag
+    if: needs.tag.outputs.native_package != ''
+    name: native ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - { target: linux-x86_64,   os: ubuntu-22.04,     triple: x86_64-unknown-linux-gnu,  lib: libKIT.so }
+          - { target: linux-aarch64,  os: ubuntu-22.04-arm, triple: aarch64-unknown-linux-gnu, lib: libKIT.so }
+          - { target: windows-x86_64, os: windows-latest,   triple: x86_64-pc-windows-msvc,    lib: KIT.dll }
+          - { target: macos-aarch64,  os: macos-latest,     triple: aarch64-apple-darwin,      lib: libKIT.dylib }
+          - { target: macos-x86_64,   os: macos-latest,     triple: x86_64-apple-darwin,       lib: libKIT.dylib }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.triple }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: circuit-native-${{ matrix.triple }}
+      - name: Linux dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libwayland-dev libvulkan-dev
+      - name: Build
+        shell: bash
+        run: |
+          package="${{ needs.tag.outputs.native_package }}"
+          cargo build --release --locked --target "${{ matrix.triple }}" -p "$package" --lib
+          dir="${{ needs.tag.outputs.dir }}"
+          dest="$(sed -n 's/^"${{ matrix.target }}" = "\(.*\)"/\1/p' "$dir/circuit.toml" | head -1)"
+          test -n "$dest" || { echo "::error::$dir/circuit.toml has no native entry for ${{ matrix.target }}"; exit 1; }
+          lib="${{ matrix.lib }}"; lib="${lib/KIT/$package}"
+          mkdir -p "out/$(dirname "$dest")"
+          cp "target/${{ matrix.triple }}/release/$lib" "out/$dest"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: circuit-native-${{ matrix.target }}
+          path: out/
+
+  publish:
+    needs: [tag, native]
+    if: always() && needs.tag.result == 'success' && (needs.native.result == 'success' || needs.native.result == 'skipped')
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: circuits
+      - uses: actions/download-artifact@v4
+        if: needs.tag.outputs.native_package != ''
+        with:
+          pattern: circuit-native-*
+          merge-multiple: true
+          path: ${{ needs.tag.outputs.dir }}
 
       - name: Test
         run: |
           cargo test -p kit_circuit
           for part in sdk runtime; do
-            if [ -f "${{ steps.tag.outputs.dir }}/$part/Cargo.toml" ]; then
-              cargo test --manifest-path "${{ steps.tag.outputs.dir }}/$part/Cargo.toml"
+            if [ -f "${{ needs.tag.outputs.dir }}/$part/Cargo.toml" ]; then
+              cargo test --manifest-path "${{ needs.tag.outputs.dir }}/$part/Cargo.toml"
             fi
           done
 
       - name: Pack
         env:
-          # Optional: base64 Ed25519 secret + key id from repository secrets.
+          # Base64 Ed25519 secret + key id from repository secrets (required
+          # for native Circuits; optional otherwise).
           KIT_CIRCUIT_SIGNING_KEY: ${{ secrets.KIT_CIRCUIT_SIGNING_KEY }}
           KIT_CIRCUIT_KEY_ID: ${{ secrets.KIT_CIRCUIT_KEY_ID }}
         run: |
-          cargo run -q -p kit_circuit --bin kit-circuit -- pack "${{ steps.tag.outputs.dir }}" --out dist
+          cargo run -q -p kit_circuit --bin kit-circuit -- pack "${{ needs.tag.outputs.dir }}" --out dist
           cargo run -q -p kit_circuit --bin kit-circuit -- verify dist/*.kitcircuit dist/circuit.json
           (cd dist && sha256sum * > SHA256SUMS)
 
@@ -69,9 +139,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          notes="${{ steps.tag.outputs.dir }}/NOTES.md"
+          dir="${{ needs.tag.outputs.dir }}"
+          notes="$dir/NOTES.md"
           prerelease=""
-          grep -q '^channel = "stable"' "${{ steps.tag.outputs.dir }}/circuit.toml" || prerelease="--prerelease"
-          gh release create "${{ steps.tag.outputs.release_tag }}" dist/* \
-            --title "$(sed -n 's/^name = "\(.*\)"/\1/p' "${{ steps.tag.outputs.dir }}/circuit.toml" | head -1) ${{ steps.tag.outputs.version }}" \
+          grep -q '^channel = "stable"' "$dir/circuit.toml" || prerelease="--prerelease"
+          gh release create "${{ needs.tag.outputs.release_tag }}" dist/* \
+            --title "$(sed -n 's/^name = "\(.*\)"/\1/p' "$dir/circuit.toml" | head -1) ${{ needs.tag.outputs.version }}" \
             --notes-file "$notes" --latest=false $prerelease

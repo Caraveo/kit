@@ -1,6 +1,9 @@
 # Shaders 0.1.4
 
 - Repackaged for the Kit 0.1.4 release.
+- Ships the native shader graph editor for Windows, macOS and Linux, signed
+  by Kit. The Shaders button appears when it's installed and opens it after
+  you agree to run its native code.
 - Water and grass on disabled objects, or switched off with the inspector's
   Disabled box, are removed until switched back on.
 - Fixed water sampling an unwritten reflection image (it could lose its green
