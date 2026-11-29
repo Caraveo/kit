@@ -74,7 +74,7 @@ impl From<&Settings> for ParamsGpu {
             ambient: [s.ao_radius, s.ao_strength, s.ao_quality.samples() as f32, 0.0],
             image: [s.fxaa, s.sharpen, 0.0, 0.0],
             fog: [s.fog_density, s.fog_tint.x, s.fog_tint.y, s.fog_tint.z],
-            fog_extra: [s.fog_scattering, s.fog_max_distance, 0.0, 0.0],
+            fog_extra: [s.fog_scattering, s.fog_max_distance, s.fog_shadow_samples, s.fog_shadow_strength],
         }
     }
 }
@@ -90,7 +90,12 @@ impl ParamsGpu {
             ambient: [fx.ambient.radius, fx.ambient.strength, fx.ambient.quality.samples() as f32, 0.0],
             image: [if fx.image.fxaa { 1.0 } else { 0.0 }, fx.image.sharpen, 0.0, 0.0],
             fog: [fx.fog.density, fx.fog.tint.x, fx.fog.tint.y, fx.fog.tint.z],
-            fog_extra: [fx.fog.scattering, fx.fog.max_distance, 0.0, 0.0],
+            fog_extra: [
+                fx.fog.scattering,
+                fx.fog.max_distance,
+                fx.fog.shadow_samples as f32,
+                fx.fog.shadow_strength,
+            ],
         }
     }
 }
@@ -121,6 +126,7 @@ pub struct PostUniforms {
     pub light_dir: [f32; 4],
     pub light_color: [f32; 4],
     pub shadow_view_proj: [[f32; 4]; 4],
+    pub light_shadow: [f32; 4],
 }
 
 /// `Pass` in post.wgsl (one 256-byte slot per pass: dynamic-offset aligned).
@@ -317,6 +323,12 @@ pub fn frame(world: &World, camera: &CameraInfo, width: u32, height: u32) -> Opt
     let light = kit_light::extract(world);
     frame.uniforms.light_dir = light.direction.extend(0.0).into();
     frame.uniforms.light_color = light.color.extend(1.0).into();
+    frame.uniforms.light_shadow = [
+        light.cast_volumetric_shadows as u32 as f32,
+        light.shadow_strength.clamp(0.0, 4.0),
+        light.volumetric_shadow_strength.clamp(0.0, 8.0),
+        frame.settings.fog_shadow_density.clamp(0.0, 8.0),
+    ];
     Some(frame)
 }
 
@@ -354,6 +366,7 @@ fn build(
         light_dir: [-0.45, -0.8, -0.4, 0.0],
         light_color: [1.05, 1.05, 1.05, 1.0],
         shadow_view_proj: Mat4::IDENTITY.to_cols_array_2d(),
+        light_shadow: [0.0, 0.0, 0.02, 1.0],
     };
     PostFrame { settings, uniforms, passes: plan(&settings, on, w, h) }
 }

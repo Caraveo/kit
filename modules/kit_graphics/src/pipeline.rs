@@ -28,6 +28,11 @@ pub fn compile_wgsl_spirv(source: &str, label: &str) -> Result<Vec<u32>> {
             naga::valid::Capabilities::RAY_TRACING_PIPELINE
         } else {
             naga::valid::Capabilities::empty()
+        }
+        | if source.contains("enable wgpu_ray_query;") {
+            naga::valid::Capabilities::RAY_QUERY
+        } else {
+            naga::valid::Capabilities::empty()
         };
     let info = naga::valid::Validator::new(naga::valid::ValidationFlags::all(), capabilities)
         .validate(&module)
@@ -339,5 +344,21 @@ mod builtin_shader_tests {
             options.lang_version = (1, 3);
             naga::back::spv::write_vec(&module, &info, &options, None).unwrap_or_else(|e| panic!("{label}: {e}"));
         }
+    }
+
+    #[test]
+    fn ray_query_shader_extension_compiles() {
+        let source = include_str!("../../kit_render/src/shaders.wgsl")
+            .replace("/* RAY_QUERY_ENABLE */", "enable wgpu_ray_query;")
+            .replace("/* RAY_QUERY_TLAS */", "@group(0) @binding(2) var scene_tlas: acceleration_structure;")
+            .replace(
+                "/* RAY_QUERY_BODY */ return 1.0;",
+                "var query: ray_query;
+                 rayQueryInitialize(&query, scene_tlas, RayDesc(0u, 0xFFu, bias, max_distance, world + n * bias, direction));
+                 while (rayQueryProceed(&query)) {}
+                 let hit = rayQueryGetCommittedIntersection(&query);
+                 return select(1.0, 0.0, hit.kind != RAY_QUERY_INTERSECTION_NONE);",
+            );
+        compile_wgsl_spirv(&source, "builtin ray query").unwrap();
     }
 }

@@ -1,0 +1,18 @@
+schema = 1
+
+[circuit]
+id = "kit.mcp"
+name = "MCP"
+publisher = "kit"
+description = "Local Model Context Protocol server for inspecting and automating Kit projects."
+version = "0.1.2"
+channel = "beta"
+license = "MIT"
+kit = ">=0.0.8"
+platforms = ["linux", "macos", "windows"]
+architectures = ["any"]
+permissions = ["project.read"]
+documentation = "https://github.com/caraveo/kit/tree/main/circuit/mcp"
+repository = "https://github.com/caraveo/kit"
+release_notes = "NOTES.md"
+

@@ -1,0 +1,20 @@
+{
+  "version": 0,
+  "nodes": [
+    {
+      "id": 1,
+      "kind": {
+        "type": "OnStart"
+      },
+      "pos": [
+        0.0,
+        0.0
+      ],
+      "inputs": {},
+      "target": "SelfObject"
+    }
+  ],
+  "links": [],
+  "variables": [],
+  "next_id": 1
+}

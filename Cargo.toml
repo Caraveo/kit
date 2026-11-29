@@ -3,7 +3,7 @@ resolver = "3"
 members = ["modules/*", "store/launcher", "store/launcher-core", "kit", "player", "editor", "web/player", "circuit/multiplayer/sdk", "circuit/multiplayer/runtime", "circuit/cinematics/runtime", "circuit/shaders/compiler", "circuit/shaders/editor", "circuit/sky/runtime", "circuit/mcp/runtime"]
 
 [workspace.package]
-version = "0.1.2"
+version = "0.1.3"
 edition = "2024"
 rust-version = "1.85"
 
@@ -28,6 +28,7 @@ kit_fog = { path = "modules/kit_fog" }
 kit_audio = { path = "modules/kit_audio" }
 kit_post = { path = "modules/kit_post" }
 kit_light = { path = "modules/kit_light" }
+kit_shadow = { path = "modules/kit_shadow" }
 kit_gamedata = { path = "modules/kit_gamedata" }
 kit_diagram = { path = "modules/kit_diagram" }
 kit_rex = { path = "modules/kit_rex" }

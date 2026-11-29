@@ -16,7 +16,7 @@ DIST=dist
 STAGE="$DIST/$NAME"
 rm -rf "$STAGE" "$DIST/$NAME.zip"
 mkdir -p "$STAGE/examples" "$STAGE/players/web"
-cp "$BIN_DIR/kit-editor.exe" "$BIN_DIR/kit-player.exe" "$STAGE/"
+cp "$BIN_DIR/kit-editor.exe" "$BIN_DIR/kit-player.exe" "$BIN_DIR/kit-mcp.exe" "$STAGE/"
 mkdir -p "$STAGE/ffmpeg"
 cp -R "$FFMPEG_DIR/." "$STAGE/ffmpeg/"
 cp target/wasm32-unknown-unknown/release/kit_web.wasm "$STAGE/players/web/"

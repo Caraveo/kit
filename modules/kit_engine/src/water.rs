@@ -116,7 +116,10 @@ mod tests {
             .add_module(kit_scene::SceneModule)
             .add_module(kit_gamesys::GameSysModule)
             .add_module(WaterModule);
-        let lock = format!("version = 1\n[[circuit]]\nid = 'kit.shader'\nversion = '0.1.0'\nenabled = {enabled}\n");
+        let lock = format!(
+            "version = 1\n[[circuit]]\nid = 'kit.shader'\nversion = '{}'\nenabled = {enabled}\n",
+            crate::grass::tests::shader_circuit_version()
+        );
         app.world.insert_resource(Resources::in_memory(
             [
                 ("circuits.lock".into(), lock.into_bytes()),

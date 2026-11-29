@@ -53,6 +53,7 @@ struct Post {
     light_dir: vec4<f32>,
     light_color: vec4<f32>,
     shadow_view_proj: mat4x4<f32>,
+    light_shadow: vec4<f32>,
 };
 
 struct Pass {
@@ -202,7 +203,8 @@ fn apply(s_in: Params, v: Volume, t: f32) -> Params {
 
 // ---------------------------------------------------------- Volumetric fog
 
-fn shadow_at(p: vec3<f32>) -> f32 {
+fn shadow_at(p: vec3<f32>, strength: f32) -> f32 {
+    if (post.light_shadow.x < 0.5) { return 1.0; }
     let clip = post.shadow_view_proj * vec4<f32>(p, 1.0);
     if (clip.w <= 0.0) { return 1.0; }
     let ndc = clip.xy / clip.w;
@@ -210,8 +212,18 @@ fn shadow_at(p: vec3<f32>) -> f32 {
     if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) { return 1.0; }
     let size = vec2<f32>(f32(textureDimensions(shadow_tex).x), f32(textureDimensions(shadow_tex).y));
     let px = vec2<i32>(clamp(uv * size, vec2<f32>(0.0), size - vec2<f32>(1.0)));
-    let map_depth = textureLoad(shadow_tex, px, 0);
-    return select(0.15, 1.0, clip.z / clip.w <= map_depth + 0.002);
+    let size_i = vec2<i32>(textureDimensions(shadow_tex));
+    var visibility = 0.0;
+    for (var y = -1; y <= 1; y++) {
+        for (var x = -1; x <= 1; x++) {
+            let sample_px = clamp(px + vec2<i32>(x, y), vec2<i32>(0), size_i - vec2<i32>(1));
+            let map_depth = textureLoad(shadow_tex, sample_px, 0);
+            visibility += select(0.0, 1.0, clip.z / clip.w <= map_depth + 0.002);
+        }
+    }
+    visibility = visibility / 9.0;
+    visibility = pow(visibility, max(post.light_shadow.w, 0.001));
+    return max(1.0 - (1.0 - visibility) * strength, 0.0);
 }
 
 @fragment
@@ -229,12 +241,14 @@ fn fs_fog(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     let ray = end - post.camera_pos.xyz;
     let distance = min(length(ray), max(s.fog_extra.y, 0.0));
     if (distance <= 0.0) { return source; }
-    let step_len = distance / 12.0;
+    let samples = u32(clamp(s.fog_extra.z, 1.0, 32.0));
+    let step_len = distance / f32(samples);
     var transmittance = 1.0;
     var inscatter = vec3<f32>(0.0);
-    for (var i = 0u; i < 12u; i = i + 1u) {
-        let p = post.camera_pos.xyz + ray * ((f32(i) + 0.5) / 12.0);
-        let shadow = shadow_at(p);
+    for (var i = 0u; i < 32u; i = i + 1u) {
+        if (i >= samples) { break; }
+        let p = post.camera_pos.xyz + ray * ((f32(i) + 0.5) / f32(samples));
+        let shadow = shadow_at(p, s.fog_extra.w);
         // `light_dir` is the direction light travels. Scattering toward the
         // camera is strongest when the camera looks back along that path.
         let view_light = max(dot(-normalize(post.light_dir.xyz), normalize(ray)), 0.0);

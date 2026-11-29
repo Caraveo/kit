@@ -26,7 +26,7 @@ DIST=dist
 APP="$DIST/Kit.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/examples" "$APP/Contents/Frameworks"
-install -m755 "$BIN_DIR/kit-editor" "$BIN_DIR/kit-player" "$APP/Contents/MacOS/"
+install -m755 "$BIN_DIR/kit-editor" "$BIN_DIR/kit-player" "$BIN_DIR/kit-mcp" "$APP/Contents/MacOS/"
 install -m755 "$FFMPEG_DIR/ffmpeg" "$APP/Contents/MacOS/ffmpeg"
 mkdir -p "$APP/Contents/Resources/ffmpeg"
 install -m644 "$FFMPEG_DIR"/*.tar.xz "$FFMPEG_DIR/COPYING.LGPLv2.1" "$FFMPEG_DIR/LICENSE.md" "$FFMPEG_DIR/build.sh" "$APP/Contents/Resources/ffmpeg/"

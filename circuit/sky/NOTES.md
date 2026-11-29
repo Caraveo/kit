@@ -1,5 +1,9 @@
 # Sky Circuit
 
+## 0.1.3
+
+- Repackaged for the Kit 0.1.3 release.
+
 ## 0.1.2
 
 - Repackaged for the Kit 0.1.2 release.

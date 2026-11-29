@@ -1,14 +1,26 @@
 # MCP Circuit
 
 The MCP Circuit provides a local, project-scoped Model Context Protocol server
-over STDIO. It exposes real Kit project, scene, and Circuit data to external
-development tools without requiring an AI provider or network service.
+over STDIO or a loopback TCP endpoint. It exposes real Kit project, scene, and
+Circuit data to external development tools without requiring an AI provider or
+public network service.
 
 Run it from a Kit project with:
 
 ```bash
 cargo run -p kit_mcp -- --stdio
 ```
+
+The editor uses the shared project-scoped endpoint automatically:
+
+```bash
+kit-mcp --tcp 127.0.0.1:42000 --project-root /path/to/project
+```
+
+The editor starts and stops that process when `Enable local MCP` and `Start MCP
+automatically` are enabled. Switching projects or changing either setting
+restarts or stops the process immediately. The endpoint binds only to
+`127.0.0.1`; it is not reachable from other machines.
 
 The server supports MCP initialization, tool/resource discovery, project
 creation and inspection, scene creation/listing/inspection, entity creation,

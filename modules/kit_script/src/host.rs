@@ -1576,6 +1576,33 @@ impl EntityHost<'_> {
                         l.intensity = num_arg(args.first(), "brightness")?.max(0.0);
                         Value::Null
                     }
+                    "CastShadows" => Value::Bool(l.cast_shadows),
+                    "SetCastShadows" => {
+                        l.cast_shadows = args.first().is_none_or(|v| v.truthy());
+                        Value::Null
+                    }
+                    "ShadowTechnique" => Value::Str(l.shadow.technique.script_name().into()),
+                    "SetShadowTechnique" => {
+                        let name = args.first().and_then(|v| v.as_str()).ok_or(
+                            "SetShadowTechnique(\"Inherit\" | \"Disabled\" | \"ShadowMap\" | \"Volume\" | \"RayTraced\")",
+                        )?;
+                        l.shadow.technique = kit_gamesys::ShadowTechnique::parse(name)
+                            .ok_or_else(|| format!("unknown shadow technique \"{name}\""))?;
+                        Value::Null
+                    }
+                    "ShadowIntensity" => Value::Float(l.shadow.intensity as f64),
+                    "SetShadowIntensity" => {
+                        l.shadow.intensity = num_arg(args.first(), "intensity")?.clamp(0.0, 1.0);
+                        Value::Null
+                    }
+                    "SoftShadows" => Value::Bool(l.shadow.soft.enabled),
+                    "SetSoftShadows" => {
+                        l.shadow.soft.enabled = args.first().is_none_or(|v| v.truthy());
+                        if let Some(size) = args.get(1) {
+                            l.shadow.soft.light_size = num_arg(Some(size), "light size")?.max(0.0);
+                        }
+                        Value::Null
+                    }
                     _ => return Err(format!("unknown member `{member}`")),
                 })
             })(),

@@ -1,22 +1,30 @@
+# Circuits this project uses. Kit writes this file; commit it with the project.
 version = 1
+
+[[circuit]]
+id = "kit.cinematics"
+version = "0.1.2"
+sha256 = "24c7f806f666effeb43ea1c43174c70aff6956dafb96a0a6bfbd50fbac109aec"
+source = "https://circuit.kitgameengine.win/api/v1/circuits/kit.cinematics/releases/0.1.2/download"
+enabled = true
+
+[[circuit]]
+id = "kit.mcp"
+version = "0.1.2"
+sha256 = "883406af5609577c56e9268784f4ec72aa9e4f0142d7eda30a30ae3878abe832"
+source = "https://circuit.kitgameengine.win/api/v1/circuits/kit.mcp/releases/0.1.2/download"
+enabled = true
 
 [[circuit]]
 id = "kit.shader"
 version = "0.1.2"
-source = "bundled showcase assets from circuit/shaders"
-sha256 = "365593723179638266db765ca42278097ede8d018ccb685ef577b782c402d8b9"
+sha256 = "ba9ea1696b002eb896702d1bfd5ecbaa94d5eb6d2bb35f3c5dce0560a65b9f34"
+source = "https://circuit.kitgameengine.win/api/v1/circuits/kit.shader/releases/0.1.2/download"
 enabled = true
 
 [[circuit]]
 id = "kit_sky"
 version = "0.1.2"
-source = "bundled showcase assets from circuit/sky"
 sha256 = "aad79c7f2eb87b3fdc2585ce0b1ada63c74d217d27a1b5df063ffcfbcd08026d"
-enabled = true
-
-[[circuit]]
-id = "kit.cinematics"
-version = "0.1.2"
-source = "bundled showcase assets from circuit/cinematics"
-sha256 = "2536992e9ab3cb3505edefe294f612842be2632c75bef0a90e5f9359984efd70"
+source = "bundled showcase assets from circuit/sky"
 enabled = true

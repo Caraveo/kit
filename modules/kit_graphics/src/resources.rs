@@ -1,9 +1,9 @@
 //! GPU buffers and images.
 
-use crate::{Gfx, vk};
+use crate::{vk, Gfx};
 use anyhow::{Context, Result};
-use gpu_allocator::MemoryLocation;
 use gpu_allocator::vulkan::{Allocation, AllocationCreateDesc, AllocationScheme};
+use gpu_allocator::MemoryLocation;
 
 /// A Vulkan buffer with its memory. Destroy explicitly with [`Buffer::destroy`].
 pub struct Buffer {
@@ -158,7 +158,11 @@ impl Image {
         samples: vk::SampleCountFlags,
         name: &str,
     ) -> Result<Self> {
-        let aspect = if format == crate::DEPTH_FORMAT || format == vk::Format::D24_UNORM_S8_UINT {
+        // Combined depth/stencil views cover both aspects (attachments need
+        // the stencil aspect); sample their depth through a depth-only view.
+        let aspect = if crate::has_stencil(format) {
+            vk::ImageAspectFlags::DEPTH | vk::ImageAspectFlags::STENCIL
+        } else if crate::is_depth(format) {
             vk::ImageAspectFlags::DEPTH
         } else {
             vk::ImageAspectFlags::COLOR

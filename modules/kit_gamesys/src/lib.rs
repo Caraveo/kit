@@ -16,9 +16,14 @@ pub mod post;
 pub mod rig;
 mod scene_file;
 pub mod scenes;
+pub mod shadow;
 mod terrain;
 
 pub use fog::{FogEmitter, FogKind};
+pub use shadow::{
+    LightShadow, SceneShadowTechnique, ShadowCaster, ShadowDebug, ShadowQuality, ShadowSettings, ShadowTechnique,
+    SoftShadow,
+};
 pub use particles::ParticleEmitter;
 pub use terrain::{RESOLUTIONS as TERRAIN_RESOLUTIONS, SculptTool, Terrain};
 
@@ -259,8 +264,19 @@ pub struct Light {
     pub cast_shadows: bool,
     /// Enables hardware ray-traced lighting for this light when supported.
     pub cast_rays: bool,
+    /// Applies this light's shadows to volumetric and emitter fog.
+    pub cast_volumetric_shadows: bool,
+    /// Origin offset for Radiant Shadow visibility rays, in world units.
+    pub shadow_bias: f32,
+    /// Darkness of Radiant Shadow occlusion: 0 is disabled, 1 is fully dark,
+    /// and higher values intensify soft or partial occlusion.
+    pub shadow_strength: f32,
+    /// Darkness multiplier for volumetric fog shadows.
+    pub volumetric_shadow_strength: f32,
     pub color: Vec3,
     pub intensity: f32,
+    /// Shadow technique override and volume-shadow settings.
+    pub shadow: LightShadow,
 }
 
 impl Default for Light {
@@ -271,8 +287,13 @@ impl Default for Light {
             cone_angle: 45.0,
             cast_shadows: true,
             cast_rays: false,
+            cast_volumetric_shadows: false,
+            shadow_bias: 0.02,
+            shadow_strength: 1.0,
+            volumetric_shadow_strength: 1.0,
             color: Vec3::new(1.0, 0.97, 0.94),
             intensity: 1.0,
+            shadow: LightShadow::default(),
         }
     }
 }

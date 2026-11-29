@@ -1,9 +1,11 @@
 // Kit built-in shaders. Colors arrive in linear space; targets are sRGB.
+/* RAY_QUERY_ENABLE */
 
 struct ExtraLight {
     position_range: vec4<f32>,
     direction_outer: vec4<f32>,
     color_kind: vec4<f32>,
+    shadow_params: vec4<f32>,
 };
 
 struct Frame {
@@ -22,10 +24,17 @@ struct Frame {
     sky_horizon: vec4<f32>,
     sky_bottom: vec4<f32>,
     sky_sun: vec4<f32>,
+    ray_flags: vec4<f32>,
+    volumetric_flags: vec4<f32>,
+    // Stencil shadow volumes (kit_shadow). x: shadow mask valid, y: primary
+    // light's mask channel (< 0: none), z: primary light's receiver layers.
+    // Extra lights keep their channel and layers in shadow_params.zw.
+    volume: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> frame: Frame;
 @group(0) @binding(1) var shadow_depth: texture_depth_2d;
+/* RAY_QUERY_TLAS */
 @group(1) @binding(0) var tex: texture_2d<f32>;
 @group(1) @binding(1) var samp: sampler;
 @group(3) @binding(0) var<storage, read> grass_heights: array<f32>;
@@ -282,7 +291,52 @@ fn vs_terrain_grass(@builtin(vertex_index) vertex: u32, @builtin(instance_index)
     return o;
 }
 
-fn shadow_visibility(world: vec3<f32>, n: vec3<f32>, l: vec3<f32>, light: f32) -> f32 {
+// Pixel being shaded, set by fragment entry points that read the shadow mask.
+var<private> shadow_pixel: vec2<i32> = vec2<i32>(-1, -1);
+
+/* VOLUME_MASK_DECL */
+fn volume_mask(channel: f32) -> f32 {
+    /* VOLUME_MASK_BODY */ return 1.0;
+}
+
+// Stencil shadow-volume visibility of one light (1 = lit). Only the light's
+// direct term is scaled, so ambient and other lights are untouched.
+//
+// Volumes follow the mesh's flat facets while shading uses smooth normals,
+// so near a curved caster's own terminator a facet can shadow pixels whose
+// smooth N·L is still slightly positive (a saw-tooth edge). Fading the
+// shadow over the first 0.3 of N·L hides that: such grazing pixels receive
+// little direct light anyway.
+fn volume_visibility(channel: f32, light_layers: f32, receiver_layers: f32, n_dot_l: f32) -> f32 {
+    if ((u32(max(receiver_layers, 0.0)) & u32(max(light_layers, 0.0))) == 0u) {
+        return 1.0;
+    }
+    let shadow = 1.0 - volume_mask(channel);
+    return 1.0 - shadow * smoothstep(0.0, 0.3, n_dot_l);
+}
+
+fn uses_volume(channel: f32) -> bool {
+    return frame.volume.x > 0.5 && channel >= 0.0;
+}
+
+fn ray_visibility(world: vec3<f32>, n: vec3<f32>, direction: vec3<f32>, max_distance: f32, bias: f32) -> f32 {
+    /* RAY_QUERY_BODY */ return 1.0;
+}
+
+fn shadow_visibility(
+    world: vec3<f32>,
+    n: vec3<f32>,
+    l: vec3<f32>,
+    light: f32,
+    cast_ray: bool,
+    max_distance: f32,
+    bias: f32,
+    strength: f32,
+) -> f32 {
+    if (cast_ray && frame.ray_flags.y > 0.5) {
+        let visibility = ray_visibility(world, n, l, max_distance, bias);
+        return max(1.0 - (1.0 - visibility) * strength, 0.0);
+    }
     if (frame.light_dir.w != light) { return 1.0; }
     let clip = frame.shadow_view_proj * vec4<f32>(world + n * 0.035, 1.0);
     if (clip.w <= 0.0) { return 1.0; }
@@ -293,12 +347,12 @@ fn shadow_visibility(world: vec3<f32>, n: vec3<f32>, l: vec3<f32>, light: f32) -
     }
     let size = vec2<i32>(textureDimensions(shadow_depth));
     let pixel = vec2<i32>(uv * vec2<f32>(size));
-    let bias = 0.00035 + 0.0005 * (1.0 - max(dot(n, l), 0.0));
+    let map_bias = 0.00035 + 0.0005 * (1.0 - max(dot(n, l), 0.0));
     var visible = 0.0;
     for (var y = -1; y <= 1; y++) {
         for (var x = -1; x <= 1; x++) {
             let at = clamp(pixel + vec2<i32>(x, y), vec2<i32>(0), size - 1);
-            visible += select(0.0, 1.0, p.z <= textureLoad(shadow_depth, at, 0) + bias);
+            visible += select(0.0, 1.0, p.z <= textureLoad(shadow_depth, at, 0) + map_bias);
         }
     }
     return visible / 9.0;
@@ -331,17 +385,27 @@ fn shade(base: vec3<f32>, n_in: vec3<f32>, world: vec3<f32>, extra: vec4<f32>, s
     let ambient = mix(ground, sky, n.y * 0.5 + 0.5);
     let rim = pow(1.0 - max(dot(n, v), 0.0), 3.0) * 0.35 * ACCENT;
     var color = base * ambient + select(rim, emission.rgb, surface.z > 0.5);
-    color += direct_light(base, n, v, l, surface) * frame.light_color.rgb * shadow_visibility(world, n, l, 1.0);
+    var primary_visibility = 1.0;
+    if (uses_volume(frame.volume.y)) {
+        primary_visibility = volume_visibility(frame.volume.y, frame.volume.z, surface.w, dot(n, l));
+    } else {
+        primary_visibility = shadow_visibility(
+            world, n, l, 1.0, frame.ray_flags.x > 0.5, 10000.0, frame.ray_flags.z, frame.ray_flags.w);
+    }
+    color += direct_light(base, n, v, l, surface) * frame.light_color.rgb * primary_visibility;
     for (var i = 0u; i < 8u; i++) {
         let light = frame.lights[i];
-        let kind = light.color_kind.w;
+        let kind = floor(light.color_kind.w);
         if (kind < 0.5) { break; }
+        let cast_ray = fract(light.color_kind.w) > 0.25;
         var ray = -light.direction_outer.xyz;
         var power = 1.0;
+        var max_distance = 10000.0;
         if (kind > 1.5) {
             let delta = light.position_range.xyz - world;
             let distance = length(delta);
             ray = delta / max(distance, 0.0001);
+            max_distance = max(distance - 0.05, 0.01);
             let range_fraction = distance / light.position_range.w;
             let fade = max(1.0 - range_fraction * range_fraction, 0.0);
             power = fade * fade;
@@ -350,7 +414,15 @@ fn shade(base: vec3<f32>, n_in: vec3<f32>, world: vec3<f32>, extra: vec4<f32>, s
                 power *= smoothstep(outer, mix(outer, 1.0, 0.35), dot(-ray, light.direction_outer.xyz));
             }
         }
-        color += direct_light(base, n, v, ray, surface) * light.color_kind.rgb * power * shadow_visibility(world, n, ray, f32(i) + 2.0);
+        var visibility = 1.0;
+        if (uses_volume(light.shadow_params.z)) {
+            visibility = volume_visibility(light.shadow_params.z, light.shadow_params.w, surface.w, dot(n, ray));
+        } else {
+            visibility = shadow_visibility(
+                world, n, ray, f32(i) + 2.0, cast_ray, max_distance,
+                light.shadow_params.x, light.shadow_params.y);
+        }
+        color += direct_light(base, n, v, ray, surface) * light.color_kind.rgb * power * visibility;
     }
     return color;
 }
@@ -361,6 +433,7 @@ fn fs_mesh(i: VOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32
     let t = textureSample(tex, samp, i.uv) * i.color;
     if (t.a < -i.extra.y) { discard; }
     let normal = select(-i.normal, i.normal, front);
+    shadow_pixel = vec2<i32>(i.clip.xy);
     var c = shade(t.rgb, normal, i.world, i.extra, i.surface, i.emission);
     if (i.extra.z > 0.5) {
         let v = normalize(frame.camera_pos.xyz - i.world);
@@ -382,6 +455,45 @@ fn fs_sprite(i: VOut) -> @location(0) vec4<f32> {
         discard;
     }
     var c = t.rgb + i.emission.rgb;
+    if (frame.volumetric_flags.x > 0.5) {
+        let light_ray = normalize(-frame.light_dir.xyz);
+        var shadow = 1.0;
+        if (i.surface.y > 0.5) {
+            let radius = length(pc.model[0].xyz) * 0.5;
+            var accumulated = 0.0;
+            let samples = u32(clamp(i.surface.z, 1.0, 16.0));
+            let softness = clamp(i.surface.w, 0.0, 3.0);
+            var sample = 0u;
+            for (; sample < 16u; sample++) {
+                if (sample >= samples) { break; }
+                let t = select(0.5, f32(sample) / f32(samples - 1u), samples > 1u);
+                let offset = (t - 0.5) * radius * 2.0 * softness;
+                accumulated += shadow_visibility(
+                    i.world + light_ray * offset,
+                    normalize(i.normal),
+                    light_ray,
+                    1.0,
+                    frame.ray_flags.x > 0.5,
+                    10000.0,
+                    frame.ray_flags.z,
+                    frame.volumetric_flags.y,
+                );
+            }
+            shadow = accumulated / f32(samples);
+        } else {
+            shadow = shadow_visibility(
+                i.world,
+                normalize(i.normal),
+                light_ray,
+                1.0,
+                frame.ray_flags.x > 0.5,
+                10000.0,
+                frame.ray_flags.z,
+                frame.volumetric_flags.y,
+            );
+        }
+        c *= shadow;
+    }
     if (i.extra.z > 0.5) {
         c = mix(c, ACCENT, 0.35);
     }
@@ -495,6 +607,7 @@ fn vs_terrain(v: TIn) -> TOut {
 
 @fragment
 fn fs_terrain(i: TOut) -> @location(0) vec4<f32> {
+    shadow_pixel = vec2<i32>(i.clip.xy);
     var c = shade(i.color * pc.color.rgb, i.normal, i.world, pc.extra, pc.surface, pc.emission);
     if (pc.extra.z > 0.5) {
         c = mix(c, ACCENT, 0.12);
@@ -511,4 +624,18 @@ fn fs_shadow_mesh(i: VOut) -> @location(0) vec4<f32> {
 @fragment
 fn fs_shadow_terrain() -> @location(0) vec4<f32> {
     return vec4<f32>(0.0);
+}
+
+// Shadow-volume depth prepass (kit_shadow): the same coverage as fs_mesh
+// (one-sided faces, alpha cutoff), writing "lit" into the shadow mask.
+@fragment
+fn fs_volume_prepass(i: VOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+    if (!front && i.extra.x >= 0.0) { discard; }
+    if (textureSample(tex, samp, i.uv).a * i.color.a < -i.extra.y) { discard; }
+    return vec4<f32>(1.0);
+}
+
+@fragment
+fn fs_volume_prepass_terrain() -> @location(0) vec4<f32> {
+    return vec4<f32>(1.0);
 }

@@ -18,6 +18,8 @@ use std::time::{Duration, Instant, SystemTime};
 mod post;
 #[path = "vulkan_ui.rs"]
 mod ui;
+#[path = "vulkan_shadow.rs"]
+mod volume_shadow;
 
 const MAX_VIEWS_PER_FRAME: usize = 4;
 const FRAMES: usize = kit_graphics::FRAMES_IN_FLIGHT;
@@ -32,6 +34,8 @@ fn instance_layout() -> VertexLayout {
 }
 
 fn geometry_buffer_usage(gfx: &Gfx, usage: vk::BufferUsageFlags) -> vk::BufferUsageFlags {
+    // Storage: shadow-volume extrusion reads positions straight from mesh buffers.
+    let usage = usage | vk::BufferUsageFlags::STORAGE_BUFFER;
     if gfx.caps.ray_tracing {
         usage
             | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS
@@ -61,6 +65,9 @@ struct GpuMesh {
 struct ImportedMesh {
     mesh: GpuMesh,
     geometry: ImportedGeometry,
+    /// CPU positions and indices kept for shadow-volume adjacency.
+    shadow_positions: Vec<glam::Vec3>,
+    shadow_indices: Vec<u32>,
 }
 
 impl ImportedMesh {
@@ -87,7 +94,8 @@ impl ImportedMesh {
         };
         let mesh =
             GpuMesh { vertices, indices, count: data.indices.len() as u32, vertices_count: data.vertices.len() as u32 };
-        Ok(Self { mesh, geometry })
+        let shadow_positions = data.vertices.iter().map(|v| glam::Vec3::from(v.pos)).collect();
+        Ok(Self { mesh, geometry, shadow_positions, shadow_indices: data.indices })
     }
 }
 
@@ -160,6 +168,9 @@ struct Attachments {
     radiance: Option<Image>,
     water_set: vk::DescriptorSet,
     water_radiance_view: vk::ImageView,
+    /// Copies of `water_set` whose binding 2 is a shadow mask, by mask id
+    /// (`water_set` itself binds the white texture). Never updated in place.
+    mask_sets: Vec<(u64, vk::DescriptorSet)>,
 }
 
 #[derive(Clone, Copy)]
@@ -181,6 +192,7 @@ pub struct Renderer {
     /// GPU resources are optional; raster remains the safe default.
     ray_scene: Option<kit_radiance::Scene>,
     ray_acceleration: Option<kit_radiance::AccelerationStructures>,
+    ray_scene_ready: bool,
     ray_layout: Option<vk::DescriptorSetLayout>,
     ray_set: Option<vk::DescriptorSet>,
     ray_params: Option<Buffer>,
@@ -192,6 +204,17 @@ pub struct Renderer {
     shadow: Option<post::ShadowGpu>,
     /// Interface drawing (created the first time a game shows one).
     ui: Option<ui::UiGpu>,
+    /// Stencil shadow volumes (created when a light first uses them).
+    volume: Option<kit_shadow::vulkan::VolumeShadows>,
+    /// Creating the volume system failed on this device (not retried).
+    volume_unavailable: bool,
+    /// This frame's shadow-volume casters (built in `prepare`).
+    volume_casters: Vec<kit_shadow::vulkan::CasterDraw>,
+    volume_fallbacks: (u32, u32),
+    /// The shadow mask of the view being drawn.
+    volume_frame: Option<kit_shadow::vulkan::VolumeFrame>,
+    /// Depth prepass pipelines for shadow volumes (mesh, terrain layout).
+    prepass_pipelines: Option<(vk::Pipeline, vk::Pipeline)>,
     shader: ShaderModule,
     set0_layout: vk::DescriptorSetLayout,
     set1_layout: vk::DescriptorSetLayout,
@@ -262,28 +285,82 @@ impl Renderer {
 
     pub fn new(gfx: &Gfx) -> Result<Self> {
         let device = &gfx.device;
-        let source = if gfx.caps.msaa == vk::SampleCountFlags::TYPE_1 {
+        let mut source = if gfx.caps.msaa == vk::SampleCountFlags::TYPE_1 {
             SHADER_SRC.replace("texture_depth_multisampled_2d", "texture_depth_2d")
         } else {
             SHADER_SRC.to_owned()
         };
+        if gfx.caps.ray_query {
+            source = source
+                .replace("/* RAY_QUERY_ENABLE */", "enable wgpu_ray_query;")
+                .replace("/* RAY_QUERY_TLAS */", "@group(0) @binding(2) var scene_tlas: acceleration_structure;")
+                .replace(
+                    "/* RAY_QUERY_BODY */ return 1.0;",
+                    r#"
+    var query: ray_query;
+    rayQueryInitialize(&query, scene_tlas, RayDesc(0u, 0xFFu, bias, max_distance, world + n * bias, direction));
+    while (rayQueryProceed(&query)) {}
+    let hit = rayQueryGetCommittedIntersection(&query);
+    return select(1.0, 0.0, hit.kind != RAY_QUERY_INTERSECTION_NONE);
+"#,
+                );
+        } else {
+            source = source
+                .replace("/* RAY_QUERY_ENABLE */", "")
+                .replace("/* RAY_QUERY_TLAS */", "")
+                .replace("/* RAY_QUERY_BODY */ return 1.0;", "return 1.0;");
+        }
+        source = source
+            .replace("/* VOLUME_MASK_DECL */", "@group(2) @binding(2) var volume_mask_texture: texture_2d<f32>;")
+            .replace(
+                "/* VOLUME_MASK_BODY */ return 1.0;",
+                r#"
+    let size = vec2<i32>(textureDimensions(volume_mask_texture));
+    if (shadow_pixel.x < 0 || shadow_pixel.x >= size.x || shadow_pixel.y >= size.y) { return 1.0; }
+    let m = textureLoad(volume_mask_texture, shadow_pixel, 0);
+    let c = i32(channel);
+    if (c == 0) { return m.r; }
+    if (c == 1) { return m.g; }
+    if (c == 2) { return m.b; }
+    return m.a;
+"#,
+            );
         let shader = kit_graphics::compile_wgsl(gfx, &source, "kit builtin")?;
         unsafe {
-            let set0_layout = device.create_descriptor_set_layout(
-                &vk::DescriptorSetLayoutCreateInfo::default().bindings(&[
+            let mut set0_bindings = vec![
+                vk::DescriptorSetLayoutBinding::default()
+                    .binding(0)
+                    .descriptor_type(vk::DescriptorType::UNIFORM_BUFFER_DYNAMIC)
+                    .descriptor_count(1)
+                    .stage_flags(vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT),
+                vk::DescriptorSetLayoutBinding::default()
+                    .binding(1)
+                    .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
+                    .descriptor_count(1)
+                    .stage_flags(vk::ShaderStageFlags::FRAGMENT),
+            ];
+            if gfx.caps.ray_query {
+                set0_bindings.push(
                     vk::DescriptorSetLayoutBinding::default()
-                        .binding(0)
-                        .descriptor_type(vk::DescriptorType::UNIFORM_BUFFER_DYNAMIC)
-                        .descriptor_count(1)
-                        .stage_flags(vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT),
-                    vk::DescriptorSetLayoutBinding::default()
-                        .binding(1)
-                        .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
+                        .binding(2)
+                        .descriptor_type(vk::DescriptorType::ACCELERATION_STRUCTURE_KHR)
                         .descriptor_count(1)
                         .stage_flags(vk::ShaderStageFlags::FRAGMENT),
-                ]),
-                None,
-            )?;
+                );
+            }
+            let mut set0_layout_info =
+                vk::DescriptorSetLayoutCreateInfo::default().bindings(&set0_bindings);
+            let ray_binding_flags = [
+                vk::DescriptorBindingFlags::empty(),
+                vk::DescriptorBindingFlags::empty(),
+                vk::DescriptorBindingFlags::PARTIALLY_BOUND,
+            ];
+            let mut ray_binding_flags_info =
+                vk::DescriptorSetLayoutBindingFlagsCreateInfo::default().binding_flags(&ray_binding_flags);
+            if gfx.caps.ray_query {
+                set0_layout_info = set0_layout_info.push_next(&mut ray_binding_flags_info);
+            }
+            let set0_layout = device.create_descriptor_set_layout(&set0_layout_info, None)?;
             let set1_layout = device.create_descriptor_set_layout(
                 &vk::DescriptorSetLayoutCreateInfo::default().bindings(&[
                     vk::DescriptorSetLayoutBinding::default()
@@ -316,6 +393,12 @@ impl Renderer {
                         .stage_flags(vk::ShaderStageFlags::FRAGMENT),
                     vk::DescriptorSetLayoutBinding::default()
                         .binding(1)
+                        .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
+                        .descriptor_count(1)
+                        .stage_flags(vk::ShaderStageFlags::FRAGMENT),
+                    // The stencil shadow-volume mask (kit_shadow).
+                    vk::DescriptorSetLayoutBinding::default()
+                        .binding(2)
                         .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
                         .descriptor_count(1)
                         .stage_flags(vk::ShaderStageFlags::FRAGMENT),
@@ -374,12 +457,12 @@ impl Renderer {
             let pool = device.create_descriptor_pool(
                 &vk::DescriptorPoolCreateInfo::default()
                     .flags(vk::DescriptorPoolCreateFlags::FREE_DESCRIPTOR_SET)
-                    .max_sets(MAX_TEXTURES * 2 + 4)
+                    .max_sets(MAX_TEXTURES * 2 + 32)
                     .pool_sizes(&[
                         vk::DescriptorPoolSize { ty: vk::DescriptorType::UNIFORM_BUFFER_DYNAMIC, descriptor_count: 1 },
                         vk::DescriptorPoolSize {
                             ty: vk::DescriptorType::SAMPLED_IMAGE,
-                            descriptor_count: MAX_TEXTURES + 4,
+                            descriptor_count: MAX_TEXTURES + 96,
                         },
                         vk::DescriptorPoolSize { ty: vk::DescriptorType::SAMPLER, descriptor_count: MAX_TEXTURES },
                         vk::DescriptorPoolSize {
@@ -388,7 +471,7 @@ impl Renderer {
                         },
                         vk::DescriptorPoolSize {
                             ty: vk::DescriptorType::ACCELERATION_STRUCTURE_KHR,
-                            descriptor_count: 1,
+                            descriptor_count: 2,
                         },
                         vk::DescriptorPoolSize { ty: vk::DescriptorType::STORAGE_IMAGE, descriptor_count: 4 },
                         vk::DescriptorPoolSize { ty: vk::DescriptorType::UNIFORM_BUFFER, descriptor_count: 2 },
@@ -407,7 +490,8 @@ impl Renderer {
                 None,
             )?;
 
-            let ubo_size = UBO_STRIDE * (2 * FRAMES * MAX_VIEWS_PER_FRAME) as u64;
+            // Per view slot: the camera, the shadow map and the shadow-volume prepass.
+            let ubo_size = UBO_STRIDE * (3 * FRAMES * MAX_VIEWS_PER_FRAME) as u64;
             let ubo = Buffer::new(
                 gfx,
                 ubo_size,
@@ -463,6 +547,7 @@ impl Renderer {
                 water_radiance_initialized: false,
                 ray_scene: None,
                 ray_acceleration: None,
+                ray_scene_ready: false,
                 ray_layout,
                 ray_set: None,
                 ray_params: None,
@@ -472,6 +557,12 @@ impl Renderer {
                 post: None,
                 shadow: None,
                 ui: None,
+                volume: None,
+                volume_unavailable: false,
+                volume_casters: Vec::new(),
+                volume_fallbacks: (0, 0),
+                volume_frame: None,
+                prepass_pipelines: None,
                 shader,
                 set0_layout,
                 set1_layout,
@@ -786,6 +877,9 @@ impl Renderer {
                 c.destroy(gfx);
             }
             unsafe { gfx.device.free_descriptor_sets(self.pool, &[old.water_set])? };
+            for (_, set) in old.mask_sets.drain(..) {
+                unsafe { gfx.device.free_descriptor_sets(self.pool, &[set])? };
+            }
             old.depth.destroy(gfx);
             if let Some(mut radiance) = old.radiance.take() {
                 radiance.destroy(gfx);
@@ -841,29 +935,7 @@ impl Renderer {
             let set = gfx.device.allocate_descriptor_sets(
                 &vk::DescriptorSetAllocateInfo::default().descriptor_pool(self.pool).set_layouts(&[self.water_layout]),
             )?[0];
-            let info = [
-                vk::DescriptorImageInfo::default()
-                    .image_view(depth.view)
-                    .image_layout(vk::ImageLayout::DEPTH_STENCIL_READ_ONLY_OPTIMAL),
-                vk::DescriptorImageInfo::default()
-                    .image_view(radiance_view)
-                    .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL),
-            ];
-            gfx.device.update_descriptor_sets(
-                &[
-                    vk::WriteDescriptorSet::default()
-                        .dst_set(set)
-                        .dst_binding(0)
-                        .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
-                        .image_info(&info[0..1]),
-                    vk::WriteDescriptorSet::default()
-                        .dst_set(set)
-                        .dst_binding(1)
-                        .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
-                        .image_info(&info[1..2]),
-                ],
-                &[],
-            );
+            Self::write_water_set(gfx, set, depth.view, radiance_view, self.white.image.view);
             set
         };
         self.attachments.push(Attachments {
@@ -875,9 +947,61 @@ impl Renderer {
             radiance,
             water_set,
             water_radiance_view: radiance_view,
+            mask_sets: Vec::new(),
         });
         self.water_radiance_initialized = false;
         Ok(self.attachments.len() - 1)
+    }
+
+    fn write_water_set(
+        gfx: &Gfx,
+        set: vk::DescriptorSet,
+        depth: vk::ImageView,
+        radiance: vk::ImageView,
+        mask: vk::ImageView,
+    ) {
+        let info = [
+            vk::DescriptorImageInfo::default()
+                .image_view(depth)
+                .image_layout(vk::ImageLayout::DEPTH_STENCIL_READ_ONLY_OPTIMAL),
+            vk::DescriptorImageInfo::default().image_view(radiance).image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL),
+            vk::DescriptorImageInfo::default().image_view(mask).image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL),
+        ];
+        let writes: Vec<_> = (0..3)
+            .map(|i| {
+                vk::WriteDescriptorSet::default()
+                    .dst_set(set)
+                    .dst_binding(i as u32)
+                    .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
+                    .image_info(&info[i..i + 1])
+            })
+            .collect();
+        unsafe { gfx.device.update_descriptor_sets(&writes, &[]) };
+    }
+
+    /// Set 2 for an attachment set with the current view's shadow mask.
+    fn water_set_for(&mut self, gfx: &Gfx, att_index: usize) -> Result<vk::DescriptorSet> {
+        let Some(frame) = self.volume_frame.as_ref() else { return Ok(self.attachments[att_index].water_set) };
+        let (id, mask) = (frame.mask_id, frame.mask_view);
+        if let Some((_, set)) = self.attachments[att_index].mask_sets.iter().find(|(i, _)| *i == id) {
+            return Ok(*set);
+        }
+        let set = unsafe {
+            gfx.device.allocate_descriptor_sets(
+                &vk::DescriptorSetAllocateInfo::default().descriptor_pool(self.pool).set_layouts(&[self.water_layout]),
+            )?[0]
+        };
+        let att = &self.attachments[att_index];
+        Self::write_water_set(gfx, set, att.depth.view, att.water_radiance_view, mask);
+        let att = &mut self.attachments[att_index];
+        // Masks are recreated rarely (new view sizes); keep the newest few.
+        if att.mask_sets.len() >= 4 {
+            let (_, old) = att.mask_sets.remove(0);
+            gfx.wait_idle();
+            unsafe { gfx.device.free_descriptor_sets(self.pool, &[old])? };
+        }
+        att.mask_sets.push((id, set));
+        Ok(set)
     }
 
     /// Load (or hot-reload) textures referenced by the world. Call outside of
@@ -890,12 +1014,9 @@ impl Renderer {
         self.prepare_ray_acceleration(gfx, world);
         self.prepare_ray_buffers(gfx, world);
         let Some(res) = world.try_resource::<Resources>().map(|r| r.clone()) else {
+            self.prepare_volume_shadows(gfx, world, None);
             self.ray_scene = None;
-            if let Some(mut acceleration) = self.ray_acceleration.take() {
-                acceleration.destroy(gfx);
-            }
             self.clear_ray_buffers(gfx);
-            self.ray_acceleration = None;
             if !self.material_shaders.is_empty() {
                 gfx.wait_idle();
                 for (_, mut material) in self.material_shaders.drain() {
@@ -908,6 +1029,7 @@ impl Renderer {
 
         self.prepare_material_shaders(gfx, world, &res);
         self.prepare_imported_meshes(gfx, world, &res);
+        self.prepare_volume_shadows(gfx, world, Some(&res));
         if self.texture_root.as_deref() != Some(res.root()) {
             let old = std::mem::take(&mut self.textures);
             for texture in old.into_values() {
@@ -972,11 +1094,8 @@ impl Renderer {
     }
 
     fn prepare_ray_acceleration(&mut self, gfx: &Gfx, world: &World) {
-        if let Some(mut old) = self.ray_acceleration.take() {
-            gfx.wait_idle();
-            old.destroy(gfx);
-        }
-        if !self.ray_tracing_available()
+        self.ray_scene_ready = false;
+        if !(gfx.caps.ray_query || self.ray_tracing_available())
             || !self.ray_scene.as_ref().is_some_and(kit_radiance::Scene::ready_for_hardware)
         {
             return;
@@ -1041,12 +1160,40 @@ impl Renderer {
             log::warn!("ray scene disabled: acceleration structures could not be built: {error:#}");
             return;
         }
+        if let Some(mut old) = self.ray_acceleration.take() {
+            gfx.wait_idle();
+            old.destroy(gfx);
+        }
         self.ray_acceleration = Some(acceleration);
+        self.ray_scene_ready = self.ray_acceleration.as_ref().and_then(|a| a.tlas()).is_some();
+        if let Some(tlas) = self.ray_acceleration.as_ref().and_then(|a| a.tlas()) {
+            self.update_graphics_tlas_descriptor(gfx, tlas.handle());
+        }
+    }
+
+    fn update_graphics_tlas_descriptor(&self, gfx: &Gfx, tlas: vk::AccelerationStructureKHR) {
+        if !gfx.caps.ray_query {
+            return;
+        }
+        let set = self.ubo_set;
+        let mut acceleration = vk::WriteDescriptorSetAccelerationStructureKHR::default()
+            .acceleration_structures(std::slice::from_ref(&tlas));
+        unsafe {
+            gfx.device.update_descriptor_sets(
+                &[vk::WriteDescriptorSet::default()
+                    .dst_set(set)
+                    .dst_binding(2)
+                    .descriptor_type(vk::DescriptorType::ACCELERATION_STRUCTURE_KHR)
+                    .push_next(&mut acceleration)],
+                &[],
+            );
+        }
     }
 
     fn prepare_ray_buffers(&mut self, gfx: &Gfx, world: &World) {
         let Some(scene) = self.ray_scene.as_ref() else { return };
-        if self.water_rt.is_none()
+        if !self.ray_scene_ready
+            || self.water_rt.is_none()
             || self.ray_acceleration.as_ref().and_then(|a| a.tlas()).is_none()
             || scene.ray_lights().next().is_none()
         {
@@ -1695,6 +1842,7 @@ impl Renderer {
         };
         self.ensure_shadow_resources(gfx)?;
         let shadow_matrix = self.render_scene_shadow(gfx, cmd, slot, view, world)?;
+        self.render_volume_shadows(gfx, cmd, frame_index, slot, target.extent, view, world)?;
         match frame {
             None => self.draw_scene(gfx, cmd, slot, target, view, world, false, shadow_matrix).map(|_| ()),
             Some(frame) => self.render_post(gfx, cmd, slot, target, view, world, &frame, shadow_matrix),
@@ -1726,6 +1874,7 @@ impl Renderer {
         let att_index = self.ensure_attachments(gfx, target.format, target.extent, has_water)?;
         let water_radiance_enabled = has_water
             && self.ray_tracing_available()
+            && self.ray_scene_ready
             && self.ray_scene.as_ref().is_some_and(kit_radiance::Scene::ready_for_hardware)
             && self.ray_scene.as_ref().is_some_and(|scene| scene.ray_lights().next().is_some())
             && self.ray_acceleration.as_ref().is_some_and(|acceleration| acceleration.tlas().is_some())
@@ -1775,9 +1924,26 @@ impl Renderer {
         let device = &gfx.device;
 
         let mut uniforms = draw::frame_uniforms(world, view);
+        uniforms.ray_flags[1] = if gfx.caps.ray_query && self.ray_scene_ready
+        {
+            1.0
+        } else {
+            0.0
+        };
         if let Some(shadow) = shadow_matrix {
             uniforms.shadow_view_proj = shadow.matrix.to_cols_array_2d();
             uniforms.light_dir[3] = shadow.light as f32;
+        }
+        if let Some(frame) = &self.volume_frame {
+            draw::apply_volume_channels(&mut uniforms, world, &frame.channels);
+        }
+        let water_set = self.water_set_for(gfx, att_index)?;
+        let debug_volumes = self.volume.as_ref().is_some_and(|v| v.has_debug() && self.volume_frame.is_some());
+        if debug_volumes {
+            let samples = self.samples;
+            if let Some(volume) = self.volume.as_mut() {
+                volume.prepare_debug(gfx, target.format, DEPTH_FORMAT, samples)?;
+            }
         }
         let offset = slot as u64 * UBO_STRIDE;
         self.ubo.write(offset as usize, std::slice::from_ref(&uniforms));
@@ -1883,6 +2049,8 @@ impl Renderer {
                 &[self.ubo_set, self.white.set],
                 &[offset as u32],
             );
+            // Set 2 carries the shadow mask lit meshes read.
+            device.cmd_bind_descriptor_sets(cmd, vk::PipelineBindPoint::GRAPHICS, self.layout, 2, &[water_set], &[]);
 
             if view.backdrop || world.try_resource::<crate::SkyFrame>().is_some_and(|sky| sky.enabled) {
                 device.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, p.backdrop);
@@ -2188,7 +2356,7 @@ impl Renderer {
                     vk::PipelineBindPoint::GRAPHICS,
                     self.layout,
                     2,
-                    &[att.water_set],
+                    &[water_set],
                     &[],
                 );
             }
@@ -2197,6 +2365,13 @@ impl Renderer {
             current = None;
             for batch in &blended {
                 draw(batch, &mut current);
+            }
+
+            // Shadow-volume debug views draw last, over everything.
+            if debug_volumes {
+                if let Some(volume) = &self.volume {
+                    volume.record_debug(gfx, cmd, target.format, self.samples, view.view_proj());
+                }
             }
 
             device.cmd_end_rendering(cmd);
@@ -2226,6 +2401,15 @@ impl Renderer {
 
     pub fn destroy(&mut self, gfx: &Gfx) {
         gfx.wait_idle();
+        if let Some(mut volume) = self.volume.take() {
+            volume.destroy(gfx);
+        }
+        if let Some((mesh, terrain)) = self.prepass_pipelines.take() {
+            unsafe {
+                gfx.device.destroy_pipeline(mesh, None);
+                gfx.device.destroy_pipeline(terrain, None);
+            }
+        }
         if let Some(mut acceleration) = self.ray_acceleration.take() {
             acceleration.destroy(gfx);
         }

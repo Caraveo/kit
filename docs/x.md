@@ -256,6 +256,7 @@ New `Transform` members: `ToWorld(point)` and `ToLocal(point)`,
 | `Model.Color`, `Model.Visible` | |
 | `Audio.Volume` / `SetVolume`, `Pitch` / `SetPitch`, `SetLoop`, `Clip` / `SetClip` | Change a playing sound live (an engine's pitch rising with speed) |
 | `Light.Color` / `SetColor`, `Brightness` / `SetBrightness` | |
+| `Light.CastShadows` / `SetCastShadows`, `ShadowTechnique` / `SetShadowTechnique("Volume")`, `ShadowIntensity` / `SetShadowIntensity`, `SoftShadows` / `SetSoftShadows(on, size)` | Techniques: `Inherit`, `Disabled`, `ShadowMap`, `Volume`, `RayTraced` |
 
 ## Cameras, mouse, gamepads and touch
 

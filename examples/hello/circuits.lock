@@ -12,28 +12,21 @@ enabled = true
 id = "kit.mcp"
 version = "0.1.2"
 sha256 = "883406af5609577c56e9268784f4ec72aa9e4f0142d7eda30a30ae3878abe832"
-source = "local build of circuit/mcp"
+source = "https://circuit.kitgameengine.win/api/v1/circuits/kit.mcp/releases/0.1.2/download"
 enabled = true
 
 [[circuit]]
 id = "kit.multiplayer"
 version = "0.1.2"
 sha256 = "0a471a43ed1bfaa94ada14279ca2b843d0dcab65abaca003081751af3bf88b18"
-source = "local build of circuit/multiplayer"
+source = "https://circuit.kitgameengine.win/api/v1/circuits/kit.multiplayer/releases/0.1.2/download"
 enabled = true
 
 [[circuit]]
 id = "kit.publish"
 version = "0.1.2"
 sha256 = "2cee7aef8c5f140c193b5f1f5e6bd25049e119a97a6ce0146f9b4a7ad5b9e515"
-source = "local build of circuit/publish"
-enabled = true
-
-[[circuit]]
-id = "kit.shader"
-version = "0.1.2"
-sha256 = "ba9ea1696b002eb896702d1bfd5ecbaa94d5eb6d2bb35f3c5dce0560a65b9f34"
-source = "local build of circuit/shaders"
+source = "https://circuit.kitgameengine.win/api/v1/circuits/kit.publish/releases/0.1.2/download"
 enabled = true
 
 [[circuit]]

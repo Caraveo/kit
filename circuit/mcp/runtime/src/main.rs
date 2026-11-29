@@ -3,7 +3,8 @@ use kit_circuit::install;
 use kit_gamesys::SceneFile;
 use kit_resource::{PROJECT_FILE, ProjectConfig, ProjectSection};
 use serde_json::{Value, json};
-use std::io::{self, BufRead, Write};
+use std::io::{self, BufRead, BufReader, Write};
+use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 
 const PROTOCOL_VERSION: &str = "2025-06-18";
@@ -17,13 +18,28 @@ fn main() {
 
 fn run() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if !args.is_empty() && args != ["--stdio"] {
-        bail!("usage: kit-mcp --stdio");
+    if args.is_empty() || args == ["--stdio"] {
+        return serve_stdio(None);
     }
-    serve_stdio()
+    if args.first().is_some_and(|arg| arg == "--tcp") {
+        let address = args.get(1).context("usage: kit-mcp --tcp <address> --project-root <path>")?;
+        let mut project_root = None;
+        let mut index = 2;
+        while index < args.len() {
+            match args[index].as_str() {
+                "--project-root" => {
+                    project_root = Some(PathBuf::from(args.get(index + 1).context("missing --project-root value")?));
+                    index += 2;
+                }
+                _ => bail!("usage: kit-mcp --tcp <address> --project-root <path>"),
+            }
+        }
+        return serve_tcp(address, project_root);
+    }
+    bail!("usage: kit-mcp --stdio | --tcp <address> [--project-root <path>]")
 }
 
-fn serve_stdio() -> Result<()> {
+fn serve_stdio(project_root: Option<PathBuf>) -> Result<()> {
     let stdin = io::stdin();
     let mut input = stdin.lock();
     let stdout = io::stdout();
@@ -34,8 +50,32 @@ fn serve_stdio() -> Result<()> {
         if request.get("id").is_none() {
             continue;
         }
-        let response = handle(request);
+        let response = handle(request, project_root.as_deref());
         write_message(&mut output, &response)?;
+    }
+}
+
+fn serve_tcp(address: &str, project_root: Option<PathBuf>) -> Result<()> {
+    let listener = TcpListener::bind(address).with_context(|| format!("binding MCP endpoint {address}"))?;
+    eprintln!("kit-mcp: listening on {}", listener.local_addr()?);
+    for connection in listener.incoming() {
+        let mut stream = connection.context("accepting MCP connection")?;
+        serve_stream(&mut stream, project_root.as_deref())?;
+    }
+    Ok(())
+}
+
+fn serve_stream(stream: &mut TcpStream, project_root: Option<&Path>) -> Result<()> {
+    let reader_stream = stream.try_clone()?;
+    let mut input = BufReader::new(reader_stream);
+    loop {
+        let Some(message) = read_message(&mut input)? else { return Ok(()) };
+        let request: Value = serde_json::from_slice(&message).context("invalid JSON-RPC message")?;
+        if request.get("id").is_none() {
+            continue;
+        }
+        let response = handle(request, project_root);
+        write_message(stream, &response)?;
     }
 }
 
@@ -71,10 +111,17 @@ fn write_message(output: &mut impl Write, message: &Value) -> Result<()> {
     Ok(())
 }
 
-fn handle(request: Value) -> Value {
+fn handle(request: Value, default_project_root: Option<&Path>) -> Value {
     let id = request.get("id").cloned().unwrap_or(Value::Null);
     let method = request.get("method").and_then(Value::as_str).unwrap_or_default();
-    let params = request.get("params").cloned().unwrap_or_else(|| json!({}));
+    let mut params = request.get("params").cloned().unwrap_or_else(|| json!({}));
+    if method == "tools/call" {
+        if let (Some(root), Some(arguments)) = (default_project_root, params.get_mut("arguments")) {
+            if let Some(arguments) = arguments.as_object_mut() {
+                arguments.entry("project_root").or_insert_with(|| Value::String(root.display().to_string()));
+            }
+        }
+    }
     match dispatch(method, &params) {
         Ok(result) => json!({"jsonrpc":"2.0","id":id,"result":result}),
         Err(error) => json!({

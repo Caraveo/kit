@@ -289,13 +289,25 @@ pub fn reset(world: &mut World) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use kit_core::{Console, RunMode};
     use kit_scene::Children;
 
+
+    /// The Shaders Circuit's version, from its manifest (fixtures follow release bumps).
+    pub(crate) fn shader_circuit_version() -> String {
+        include_str!("../../../circuit/shaders/circuit.toml")
+            .lines()
+            .find_map(|l| l.strip_prefix("version = ").map(|v| v.trim().trim_matches('"').to_owned()))
+            .expect("Shaders manifest has a version")
+    }
+
     fn resources(on: bool) -> Resources {
-        let lock = format!("version = 1\n[[circuit]]\nid = 'kit.shader'\nversion = '0.1.0'\nenabled = {on}\n");
+        let lock = format!(
+            "version = 1\n[[circuit]]\nid = 'kit.shader'\nversion = '{}'\nenabled = {on}\n",
+            shader_circuit_version()
+        );
         let files = [
             ("circuits.lock", lock.as_bytes()),
             ("circuits/kit.shader/circuit.toml", include_bytes!("../../../circuit/shaders/circuit.toml").as_slice()),

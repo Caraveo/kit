@@ -41,6 +41,9 @@ pub struct Settings {
     pub fog_tint: Vec3,
     pub fog_scattering: f32,
     pub fog_max_distance: f32,
+    pub fog_shadow_samples: f32,
+    pub fog_shadow_strength: f32,
+    pub fog_shadow_density: f32,
 }
 
 const EPS: f32 = 1e-3;
@@ -68,6 +71,9 @@ impl Settings {
         fog_tint: Vec3::ONE,
         fog_scattering: 0.0,
         fog_max_distance: 100.0,
+        fog_shadow_samples: 12.0,
+        fog_shadow_strength: 1.0,
+        fog_shadow_density: 1.0,
     };
 
     pub fn color_active(&self) -> bool {
@@ -183,6 +189,9 @@ impl Settings {
                 self.fog_tint = self.fog_tint.lerp(fx.fog.tint, t);
                 lerp(&mut self.fog_scattering, fx.fog.scattering);
                 lerp(&mut self.fog_max_distance, fx.fog.max_distance.max(0.0));
+                lerp(&mut self.fog_shadow_samples, fx.fog.shadow_samples as f32);
+                lerp(&mut self.fog_shadow_strength, fx.fog.shadow_strength.clamp(0.0, 8.0));
+                lerp(&mut self.fog_shadow_density, fx.fog.shadow_density.clamp(0.0, 8.0));
             }
             Override::Off => {
                 lerp(&mut self.fog_density, 0.0);

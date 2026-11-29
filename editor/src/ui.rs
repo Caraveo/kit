@@ -119,6 +119,8 @@ pub struct UiState {
     pub recent: Vec<PathBuf>,
     pub help: bool,
     pub fps: f32,
+    /// Shadow-volume statistics of the main view (when a light uses them).
+    pub shadow_stats: Option<kit::render::ShadowStats>,
     pub gpu_name: String,
     console_rev: u64,
     /// Errors already seen (the console was open when they arrived).
@@ -505,6 +507,7 @@ impl UiState {
             recent,
             help: false,
             fps: 0.0,
+            shadow_stats: None,
             gpu_name,
             console_rev: 0,
             errors_seen: 0,
@@ -1751,6 +1754,14 @@ fn footer(ui: &mut Ui, ed: &mut Editor, st: &mut UiState) {
         }
         ui.label(RichText::new(format!("{} entities", ed.world().entity_count())).size(11.0).color(MUTED()));
         ui.label(RichText::new(format!("{:.0} fps", st.fps)).size(11.0).color(MUTED()));
+        if let Some(stats) = st.shadow_stats {
+            ui.label(
+                RichText::new(format!("◐ {} volumes · {:.2} ms", stats.active_volumes, stats.gpu_time_ms))
+                    .size(11.0)
+                    .color(MUTED()),
+            )
+            .on_hover_text(shadow_stats_text(&stats));
+        }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if crate::circuit_ui::is_enabled("kit.shader") {
                 let button = ui.button("Shaders").on_hover_text("Open the Shaders Circuit editor");
@@ -2906,6 +2917,26 @@ fn fog_rows(ui: &mut Ui, images: &[String], fog: &mut FogEmitter) {
     vec3_row(ui, "Drift", &mut fog.drift, 0.02);
     row(ui, "Turbulence", "Soft wandering motion", &mut fog.turbulence, 0.02, 0.0..=20.0, "");
     row(ui, "Density", "Opacity of each cloud", &mut fog.density, 0.01, 0.0..=4.0, "");
+    let mut shadow_samples = fog.shadow_samples as f32;
+    row(
+        ui,
+        "Shadow samples",
+        "More samples give smoother volumetric shadowing but cost more GPU time",
+        &mut shadow_samples,
+        1.0,
+        1.0..=16.0,
+        "",
+    );
+    fog.shadow_samples = shadow_samples.round().clamp(1.0, 16.0) as u32;
+    row(
+        ui,
+        "Shadow softness",
+        "Depth range used to sample shadowing through each cloud",
+        &mut fog.shadow_softness,
+        0.02,
+        0.0..=3.0,
+        "",
+    );
     color_row(ui, "Color", &mut fog.color);
     texture_row(ui, images, "fog_tex", &mut fog.texture);
 }
@@ -2932,9 +2963,25 @@ pub(crate) fn section(
     removable: bool,
     body: impl FnOnce(&mut Ui),
 ) -> bool {
+    section_opened(ui, id, title, icon, removable, true, body)
+}
+
+/// [`section`] that starts collapsed unless `default_open`.
+pub(crate) fn section_opened(
+    ui: &mut Ui,
+    id: &str,
+    title: &str,
+    icon: &str,
+    removable: bool,
+    default_open: bool,
+    body: impl FnOnce(&mut Ui),
+) -> bool {
     let mut keep = true;
-    let state =
-        egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), Id::new(("section", id)), true);
+    let state = egui::collapsing_header::CollapsingState::load_with_default_open(
+        ui.ctx(),
+        Id::new(("section", id)),
+        default_open,
+    );
     let header = state.show_header(ui, |ui| {
         ui.label(RichText::new(icon).color(ACCENT()));
         ui.label(RichText::new(title).strong().color(TEXT_STRONG()));
@@ -3489,34 +3536,6 @@ fn components(
                     *w.get_mut::<kit::gamesys::ParticleEmitter>(e).unwrap() = p;
                 }
 
-                if w.has::<FogEmitter>(e) {
-                    let mut restart = false;
-                    let keep = section(ui, "fog", "Fog Emitter", "☁", true, |ui| {
-                        let mut fog = w.get_cloned::<FogEmitter>(e).unwrap();
-                        fog_rows(ui, images, &mut fog);
-                        ui.horizontal(|ui| {
-                            ui.add_space(76.0);
-                            ui.checkbox(&mut fog.enabled, "Emitting");
-                            let button = ui.button("↻ Restart").on_hover_text("Start over with a fresh cloud burst");
-                            restart = button.clicked();
-                        });
-                        let live = w.get::<kit::fog::FogState>(e).map_or(0, |state| state.clouds.len());
-                        ui.horizontal(|ui| {
-                            ui.add_space(76.0);
-                            ui.label(RichText::new(format!("{live} visible clouds")).size(10.5).color(MUTED()));
-                        });
-                        if *w.get::<FogEmitter>(e).unwrap() != fog {
-                            *w.get_mut::<FogEmitter>(e).unwrap() = fog;
-                        }
-                    });
-                    if restart {
-                        w.remove::<kit::fog::FogState>(e);
-                    }
-                    if !keep {
-                        w.remove::<FogEmitter>(e);
-                        w.remove::<kit::fog::FogState>(e);
-                    }
-                }
             });
             if restart {
                 w.remove::<kit::particles::ParticleState>(e);
@@ -3524,6 +3543,36 @@ fn components(
             if !keep {
                 w.remove::<kit::gamesys::ParticleEmitter>(e);
                 w.remove::<kit::particles::ParticleState>(e);
+            }
+        }
+
+        // Fog Emitter
+        if w.has::<FogEmitter>(e) {
+            let mut restart = false;
+            let keep = section(ui, "fog", "Fog Emitter", "☁", true, |ui| {
+                let mut fog = w.get_cloned::<FogEmitter>(e).unwrap();
+                fog_rows(ui, images, &mut fog);
+                ui.horizontal(|ui| {
+                    ui.add_space(76.0);
+                    ui.checkbox(&mut fog.enabled, "Emitting");
+                    let button = ui.button("↻ Restart").on_hover_text("Start over with a fresh cloud burst");
+                    restart = button.clicked();
+                });
+                let live = w.get::<kit::fog::FogState>(e).map_or(0, |state| state.clouds.len());
+                ui.horizontal(|ui| {
+                    ui.add_space(76.0);
+                    ui.label(RichText::new(format!("{live} visible clouds")).size(10.5).color(MUTED()));
+                });
+                if *w.get::<FogEmitter>(e).unwrap() != fog {
+                    *w.get_mut::<FogEmitter>(e).unwrap() = fog;
+                }
+            });
+            if restart {
+                w.remove::<kit::fog::FogState>(e);
+            }
+            if !keep {
+                w.remove::<FogEmitter>(e);
+                w.remove::<kit::fog::FogState>(e);
             }
         }
 
@@ -3647,8 +3696,34 @@ fn components(
                 if l.kind != LightKind::Point {
                     ui.checkbox(&mut l.cast_shadows, "Cast shadows");
                 }
-                ui.checkbox(&mut l.cast_rays, "Cast rays")
-                    .on_hover_text("Use hardware ray tracing for this light when supported");
+                ui.checkbox(&mut l.cast_rays, "Radiant Shadow")
+                    .on_hover_text("Use ray-traced direct shadow visibility for this light when supported");
+                ui.checkbox(&mut l.cast_volumetric_shadows, "Volumetric Shadows")
+                    .on_hover_text("Shadow global fog and Fog Emitter clouds from this light");
+                ui.horizontal(|ui| {
+                    ui.label("Shadow bias");
+                    ui.add(
+                        egui::DragValue::new(&mut l.shadow_bias)
+                            .range(0.001..=0.5)
+                            .speed(0.001)
+                            .fixed_decimals(3),
+                    )
+                    .on_hover_text("Offsets the visibility ray origin to prevent surface acne");
+                });
+                ui.horizontal(|ui| {
+                    ui.label("Shadow strength");
+                    ui.add(egui::Slider::new(&mut l.shadow_strength, 0.0..=4.0))
+                        .on_hover_text("1 is full shadow; higher values intensify soft or partial occlusion");
+                });
+                if l.cast_volumetric_shadows {
+                    ui.horizontal(|ui| {
+                        ui.label("Volumetric shadow strength");
+                        ui.add(egui::Slider::new(&mut l.volumetric_shadow_strength, 0.0..=8.0))
+                            .on_hover_text("1 is full volumetric shadow; higher values deepen partial fog occlusion");
+                    });
+                }
+                let scene = kit::gamesys::shadow::shadow_settings(w);
+                light_shadow_ui(ui, &mut l, &scene);
                 if *w.get::<Light>(e).unwrap() != l {
                     *w.get_mut::<Light>(e).unwrap() = l;
                 }
@@ -3657,7 +3732,233 @@ fn components(
                 w.remove::<Light>(e);
             }
         }
+
+        // Shadow participation of renderable objects.
+        if w.has::<Model>(e) || w.has::<kit::gamesys::Terrain>(e) || w.has::<kit::gamesys::ShadowCaster>(e) {
+            let mut caster = kit::gamesys::shadow::shadow_caster(w, e);
+            let before = caster;
+            let had = w.has::<kit::gamesys::ShadowCaster>(e);
+            // Secondary settings: collapsed until opened.
+            let keep = section_opened(ui, "shadow_caster", "Shadows", "◐", had, false, |ui| {
+                ui.horizontal(|ui| {
+                    label(ui, "Cast");
+                    ui.checkbox(&mut caster.cast, "")
+                        .on_hover_text("Blocks light from lights whose caster layers include this object's layers");
+                    ui.add_space(12.0);
+                    ui.label(RichText::new("Receive").size(12.0).color(LABEL()));
+                    ui.checkbox(&mut caster.receive, "")
+                        .on_hover_text("Darkened where volume-shadowed lights are blocked");
+                });
+                ui.horizontal(|ui| {
+                    label(ui, "Layers");
+                    layer_bits(ui, "object_layers", &mut caster.layers);
+                });
+                if w.get::<Model>(e).is_some_and(|m| m.color.w < 0.999) {
+                    ui.label(
+                        RichText::new("Transparent: casts no shadow volumes (other techniques still apply).")
+                            .size(11.0)
+                            .color(MUTED()),
+                    );
+                }
+            });
+            if !keep {
+                w.remove::<kit::gamesys::ShadowCaster>(e);
+            } else if caster != before {
+                w.insert(e, caster);
+            }
+        }
+
+        // Scene-wide shadow defaults.
+        if let Some(mut settings) = w.get_cloned::<kit::gamesys::ShadowSettings>(e) {
+            let before = settings;
+            let keep = section(ui, "shadow_settings", "Shadow Settings", "🌓", true, |ui| {
+                ui.horizontal(|ui| {
+                    label(ui, "Technique");
+                    egui::ComboBox::from_id_salt("scene_shadow_technique")
+                        .selected_text(settings.technique.label())
+                        .show_ui(ui, |ui| {
+                            for t in kit::gamesys::SceneShadowTechnique::ALL {
+                                ui.selectable_value(&mut settings.technique, t, t.label());
+                            }
+                        });
+                });
+                ui.label(
+                    RichText::new("Lights set to \"Scene default\" use this technique.").size(11.0).color(MUTED()),
+                );
+                ui.horizontal(|ui| {
+                    label(ui, "Lights");
+                    ui.add(egui::Slider::new(&mut settings.max_volume_lights, 1..=4))
+                        .on_hover_text("Lights per view that may use shadow volumes (one shadow-mask channel each)");
+                });
+                ui.horizontal(|ui| {
+                    label(ui, "Budget");
+                    let mut mb = (settings.vertex_budget as f32 * 16.0 / (1024.0 * 1024.0)).round() as u32;
+                    if ui
+                        .add(egui::Slider::new(&mut mb, 4..=512).suffix(" MB"))
+                        .on_hover_text("GPU memory for generated volume geometry")
+                        .changed()
+                    {
+                        settings.vertex_budget = mb * 1024 * 1024 / 16;
+                    }
+                });
+                ui.horizontal(|ui| {
+                    label(ui, "Casters");
+                    ui.add(egui::DragValue::new(&mut settings.caster_budget).range(1..=100_000))
+                        .on_hover_text("Casters per light and view, nearest first");
+                });
+            });
+            if !keep {
+                w.remove::<kit::gamesys::ShadowSettings>(e);
+            } else if settings != before {
+                w.insert(e, settings);
+            }
+        }
     }
+}
+
+/// 16 shadow-layer toggles.
+fn layer_bits(ui: &mut Ui, id: &str, bits: &mut u32) {
+    ui.push_id(id, |ui| {
+        ui.spacing_mut().item_spacing.x = 2.0;
+        ui.horizontal_wrapped(|ui| {
+            for bit in 0..16 {
+                let on = *bits & (1 << bit) != 0;
+                let text = RichText::new(format!("{}", bit + 1)).size(10.5);
+                if ui
+                    .selectable_label(on, text)
+                    .on_hover_text(format!("Layer {}", bit + 1))
+                    .clicked()
+                {
+                    *bits ^= 1 << bit;
+                }
+            }
+        });
+    });
+}
+
+fn shadow_stats_text(s: &kit::render::ShadowStats) -> String {
+    format!(
+        "Volume shadows (main view)\n{} lights, {} casters\n{} volumes ({} cached, {} regenerated)\n{} triangles, {} draw calls, {} dispatches\nGPU {:.3} ms · {:.1} MB\nCulled: {} layer, {} range, {} distance, {} frustum, {} small\nFallbacks: {} transparent, {} alpha-tested, {} budget, {} invalid, {} over light budget",
+        s.volume_lights,
+        s.casters,
+        s.active_volumes,
+        s.cached_sets,
+        s.regenerated_sets,
+        s.triangles,
+        s.draw_calls,
+        s.dispatches,
+        s.gpu_time_ms,
+        s.gpu_memory_bytes as f64 / (1024.0 * 1024.0),
+        s.culled_layers,
+        s.culled_light,
+        s.culled_distance,
+        s.culled_frustum,
+        s.culled_lod,
+        s.fallback_transparent,
+        s.fallback_alpha_tested,
+        s.fallback_budget,
+        s.fallback_invalid,
+        s.overflow_lights,
+    )
+}
+
+/// The Light inspector's shadow controls: technique (scene default or an
+/// override) and, for stencil volumes, their settings.
+fn light_shadow_ui(ui: &mut Ui, l: &mut Light, scene: &kit::gamesys::ShadowSettings) {
+    use kit::gamesys::{ShadowDebug, ShadowQuality, ShadowTechnique};
+    ui.add_space(4.0);
+    ui.label(RichText::new("SHADOWS").size(10.5).strong().color(MUTED()));
+    ui.horizontal(|ui| {
+        label(ui, "Technique");
+        egui::ComboBox::from_id_salt("light_shadow_technique")
+            .selected_text(l.shadow.technique.label())
+            .show_ui(ui, |ui| {
+                for t in ShadowTechnique::ALL {
+                    ui.selectable_value(&mut l.shadow.technique, t, t.label());
+                }
+            });
+    });
+    let resolved = kit::light::resolve_shadow(l, scene).0;
+    if l.shadow.technique == ShadowTechnique::Inherit {
+        ui.label(RichText::new(format!("Scene default: {}", scene.technique.label())).size(11.0).color(MUTED()));
+    }
+    if resolved == kit::light::ResolvedShadow::None && l.shadow.technique != ShadowTechnique::Disabled {
+        ui.horizontal(|ui| {
+            ui.checkbox(&mut l.cast_shadows, "Cast shadows");
+        });
+    }
+    if resolved != kit::light::ResolvedShadow::Volume {
+        return;
+    }
+    ui.horizontal(|ui| {
+        label(ui, "Intensity");
+        ui.add(egui::Slider::new(&mut l.shadow.intensity, 0.0..=1.0))
+            .on_hover_text("How much direct light shadowed pixels lose (ambient is never shadowed)");
+    });
+    ui.horizontal(|ui| {
+        label(ui, "Distance");
+        ui.add(egui::DragValue::new(&mut l.shadow.max_distance).range(0.0..=100_000.0).speed(0.5).suffix(" m"))
+            .on_hover_text("Casters farther than this from the camera are skipped (0 = no limit)");
+    });
+    ui.horizontal(|ui| {
+        label(ui, "Extrusion");
+        ui.add(egui::DragValue::new(&mut l.shadow.extrusion_distance).range(0.0..=100_000.0).speed(0.5).suffix(" m"))
+            .on_hover_text("Volume length; 0 extrudes to infinity (exact). Orthographic cameras always use a finite length");
+    });
+    ui.horizontal(|ui| {
+        label(ui, "Quality");
+        for q in ShadowQuality::ALL {
+            ui.selectable_value(&mut l.shadow.quality, q, q.label())
+                .on_hover_text("Low/Medium coarsen terrain casters and skip small distant casters");
+        }
+    });
+    ui.horizontal(|ui| {
+        label(ui, "Bias");
+        ui.add(egui::DragValue::new(&mut l.shadow.volume_bias).range(0.0..=1.0).speed(0.001).fixed_decimals(3))
+            .on_hover_text("Pushes volumes away from the light so lit surfaces never shadow themselves");
+    });
+    ui.horizontal(|ui| {
+        ui.add_space(66.0);
+        ui.checkbox(&mut l.shadow.dynamic_updates, "Dynamic updates")
+            .on_hover_text("Animated, deformed and moving objects cast; off = static geometry only");
+    });
+    ui.horizontal(|ui| {
+        ui.add_space(66.0);
+        ui.checkbox(&mut l.shadow.static_caching, "Static caching")
+            .on_hover_text("Keep unchanged static volumes on the GPU instead of regenerating them each frame");
+    });
+    ui.horizontal(|ui| {
+        label(ui, "Casters");
+        layer_bits(ui, "light_caster_layers", &mut l.shadow.caster_layers);
+    });
+    ui.horizontal(|ui| {
+        label(ui, "Receivers");
+        layer_bits(ui, "light_receiver_layers", &mut l.shadow.receiver_layers);
+    });
+    ui.horizontal(|ui| {
+        ui.add_space(66.0);
+        ui.checkbox(&mut l.shadow.soft.enabled, "Soft (area light)")
+            .on_hover_text("Average the volumes of several points on the light: physically based penumbrae");
+    });
+    if l.shadow.soft.enabled {
+        ui.horizontal(|ui| {
+            label(ui, "Size");
+            let suffix = if l.kind == kit::gamesys::LightKind::Directional { "°" } else { " m" };
+            ui.add(egui::DragValue::new(&mut l.shadow.soft.light_size).range(0.0..=20.0).speed(0.01).suffix(suffix));
+            ui.label(RichText::new("Samples").size(12.0).color(LABEL()));
+            ui.add(egui::Slider::new(&mut l.shadow.soft.samples, 2..=8));
+        });
+    }
+    ui.horizontal(|ui| {
+        label(ui, "Debug");
+        egui::ComboBox::from_id_salt("light_shadow_debug")
+            .selected_text(l.shadow.debug.label())
+            .show_ui(ui, |ui| {
+                for d in ShadowDebug::ALL {
+                    ui.selectable_value(&mut l.shadow.debug, d, d.label());
+                }
+            });
+    });
 }
 
 fn label(ui: &mut Ui, text: &str) {
@@ -3801,12 +4102,17 @@ fn volume_section(ui: &mut Ui, ed: &mut Editor, e: Entity) {
             slider(ui, "Sharpen", &mut fx.image.sharpen, 0.0..=1.0);
         }
         if override_row(ui, "fog", "Fog", &mut fx.fog.mode) {
-            slider(ui, "Density", &mut fx.fog.density, 0.0..=0.2);
+            slider(ui, "Density", &mut fx.fog.density, 0.0..=4.0);
             let mut tint = fx.fog.tint.extend(1.0);
             color_row(ui, "Tint", &mut tint);
             fx.fog.tint = tint.truncate();
             slider(ui, "Scattering", &mut fx.fog.scattering, 0.0..=2.0);
             slider(ui, "Max distance", &mut fx.fog.max_distance, 1.0..=1000.0);
+            let mut shadow_samples = fx.fog.shadow_samples as f32;
+            slider(ui, "Shadow samples", &mut shadow_samples, 1.0..=32.0);
+            fx.fog.shadow_samples = shadow_samples.round().clamp(1.0, 32.0) as u32;
+            slider(ui, "Shadow strength", &mut fx.fog.shadow_strength, 0.0..=8.0);
+            slider(ui, "Shadow density", &mut fx.fog.shadow_density, 0.0..=8.0);
         }
     });
     let w = &mut ed.app.world;
@@ -4584,6 +4890,10 @@ fn add_component_menu_body(ui: &mut Ui, ed: &mut Editor, e: Entity, sketch_now: 
             let has_volume = w.has::<kit::gamesys::PostVolume>(e);
             add(ui, "✨ Post-Processing Volume", has_volume, &mut || {
                 w.insert(e, kit::gamesys::PostVolume::default());
+            });
+            let has_shadow_settings = w.has::<kit::gamesys::ShadowSettings>(e);
+            add(ui, "🌓 Shadow Settings (scene)", has_shadow_settings, &mut || {
+                w.insert(e, kit::gamesys::ShadowSettings::default());
             });
             let has_audio = w.has::<kit::gamesys::AudioSource>(e);
             add(ui, "♪ Audio Source", has_audio, &mut || {

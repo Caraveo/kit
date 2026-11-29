@@ -31,6 +31,9 @@ pub use meshes::{MeshData, Vertex, build as build_mesh};
 pub use obj::{load_obj, parse_obj};
 #[cfg(feature = "vulkan")]
 pub use vulkan::{Renderer, Target};
+/// Shadow-volume statistics (see [`Renderer::shadow_stats`]).
+#[cfg(feature = "vulkan")]
+pub use kit_shadow::ShadowStats;
 
 /// Play-only terrain grass rendered procedurally by the GPU.
 pub struct TerrainGrass {

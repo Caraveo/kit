@@ -667,6 +667,9 @@ CREATE Player[
             # Add and remove features at runtime.
             ANY L: AddFeature(Foe, "Light")
             L.SetBrightness(3)
+            L.SetShadowTechnique("Volume")
+            L.SetShadowIntensity(0.5)
+            L.SetSoftShadows(TRUE, 0.4)
             RemoveFeature(Foe, "Model")
         ]
     ]
@@ -688,6 +691,10 @@ CREATE Player[
     assert_eq!(int_field(&app, foe, "Hits"), "1");
     assert_eq!(int_field(&app, player, "Report"), "TRUE FALSE TRUE");
     assert!(!app.world.has::<kit_gamesys::Model>(foe), "RemoveFeature");
+    let light = *app.world.get::<kit_gamesys::Light>(foe).unwrap();
+    assert_eq!(light.shadow.technique, kit_gamesys::ShadowTechnique::Volume, "Light.SetShadowTechnique");
+    assert_eq!(light.shadow.intensity, 0.5);
+    assert!(light.shadow.soft.enabled && (light.shadow.soft.light_size - 0.4).abs() < 1e-6);
     assert_eq!(app.world.get::<kit_gamesys::Light>(foe).unwrap().intensity, 3.0, "AddFeature + use it");
 }
 

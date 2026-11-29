@@ -1,6 +1,6 @@
 //! Window presentation: swapchain, frames in flight and per-frame command buffers.
 
-use crate::{Gfx, vk};
+use crate::{vk, Gfx};
 use anyhow::{Context, Result};
 
 /// Number of frames the CPU may record ahead of the GPU.

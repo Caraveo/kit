@@ -115,6 +115,15 @@ impl Drop for Harness {
     }
 }
 
+
+/// The Shaders Circuit's version, from its manifest (fixtures follow release bumps).
+fn shader_circuit_version() -> String {
+    include_str!("../../circuit/shaders/circuit.toml")
+        .lines()
+        .find_map(|l| l.strip_prefix("version = ").map(|v| v.trim().trim_matches('"').to_owned()))
+        .expect("Shaders manifest has a version")
+}
+
 #[test]
 fn shader_button_requires_an_enabled_installed_circuit() {
     let mut h = Harness::new("shader_circuit");
@@ -123,13 +132,16 @@ fn shader_button_requires_an_enabled_installed_circuit() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
         dir.join("circuit.toml"),
-        "schema = 1\n[circuit]\nid = \"kit.shader\"\nname = \"Shaders\"\npublisher = \"kit\"\ndescription = \"Shaders\"\nversion = \"0.1.0\"\nlicense = \"MIT\"\nkit = \">=0.0.1\"\nplatforms = [\"linux\", \"macos\", \"windows\"]\n",
+        format!(
+            "schema = 1\n[circuit]\nid = \"kit.shader\"\nname = \"Shaders\"\npublisher = \"kit\"\ndescription = \"Shaders\"\nversion = \"{}\"\nlicense = \"MIT\"\nkit = \">=0.0.1\"\nplatforms = [\"linux\", \"macos\", \"windows\"]\n",
+            shader_circuit_version()
+        ),
     )
     .unwrap();
     let mut lock = kit_circuit::lock::Lock::load(&h.dir).unwrap();
     lock.upsert(kit_circuit::lock::Locked {
         id: "kit.shader".into(),
-        version: "0.1.2".into(),
+        version: shader_circuit_version(),
         sha256: "test".into(),
         source: "test".into(),
         enabled: true,
@@ -1962,7 +1974,7 @@ fn installed_shaders_offers_grass_component() {
     let mut lock = kit_circuit::lock::Lock::load(&h.dir).unwrap();
     lock.upsert(kit_circuit::lock::Locked {
         id: "kit.shader".into(),
-        version: "0.1.0".into(),
+        version: shader_circuit_version(),
         sha256: "test".into(),
         source: "test".into(),
         enabled: true,

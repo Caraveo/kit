@@ -6,6 +6,10 @@ rust-version.workspace = true
 description = "Kit's local Model Context Protocol server."
 license = "MIT"
 
+[[bin]]
+name = "kit-mcp"
+path = "src/main.rs"
+
 [dependencies]
 anyhow.workspace = true
 kit_circuit.workspace = true

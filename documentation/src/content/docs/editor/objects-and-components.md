@@ -45,6 +45,14 @@ Choose a type in the Light inspector. All lights have **Color** and **Intensity*
 
 Enable **Cast shadows** on a directional or spot light. Desktop Vulkan renders one shadow map per view, prioritizing a shadow-enabled directional light over spotlights. Enable **Cast rays** to include the light in hardware ray-traced lighting when supported; unsupported devices keep the raster fallback. Web exports use the light types without shadow maps. With no active lights, Kit uses a default sun.
 
+Under **Shadows**, pick the light's **Technique**: *Scene default*, *Disabled*, *Shadow Mapping*, *Volumetric (stencil volumes)* or *Ray-Traced*. Volumetric shadows are exact, sharp shadows from every light type (point lights included) computed from the scene's geometry; their extra settings (intensity, distance, quality, layers, soft area-light shadows and debug views) appear when the light uses them. See [Shadow volumes](/engine/shadow-volumes/).
+
+### Shadows (objects)
+Models and terrain have a **Shadows** section: **Cast**, **Receive** and the object's shadow **Layers** (1–16). Lights choose which layers cast and receive their volume shadows.
+
+### Shadow Settings
+Add **Shadow Settings (scene)** to any object to set the scene's default technique, how many lights per view may use shadow volumes (up to 4), and the GPU budget.
+
 ### Script
 Attaches an `.x` script. Pick the **File**, click **Edit** to open it, or click **New script** to create one named after the object. While playing, this section shows the script's live field values. See [Attaching scripts](/scripting/attaching-scripts/).
 

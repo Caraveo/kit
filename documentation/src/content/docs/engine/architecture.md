@@ -15,6 +15,7 @@ Kit is **modular**: each subsystem is its own Rust crate and plugs into the app 
 | gamesys | `kit_gamesys` | Component types and `.kscene` files |
 | graphics | `kit_graphics` | Vulkan 1.3: device, swapchain, memory, pipelines, WGSL → SPIR-V |
 | render | `kit_render` | Draws models, sprites, grid and backdrop; picking |
+| shadow | `kit_shadow` | Stencil shadow volumes (Z-fail): adjacency, GPU extrusion, culling, caching, the shadow mask |
 | x | `kit_x` | The x language: lexer, parser, interpreter |
 | script | `kit_script` | Runs x scripts on entities; engine modules for scripts |
 | path | `kit_path` | Follows Canvas-mode paths |

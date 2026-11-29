@@ -40,6 +40,9 @@ pub struct Capabilities {
     /// `VK_KHR_acceleration_structure` and `VK_KHR_ray_tracing_pipeline`,
     /// including the required device features, are available and enabled.
     pub ray_tracing: bool,
+    /// `VK_KHR_ray_query` and the required acceleration-structure features are
+    /// available and enabled for fragment shader visibility queries.
+    pub ray_query: bool,
     /// The core `geometryShader` feature is enabled when supported. RT
     /// pipelines are rejected if their SPIR-V requires it but it is absent.
     pub geometry_shader: bool,
@@ -50,6 +53,36 @@ pub struct Capabilities {
     pub ray_tracing_shader_group_handle_alignment: u32,
     pub ray_tracing_shader_group_base_alignment: u32,
     pub ray_tracing_max_recursion_depth: u32,
+    /// A depth format with an 8-bit stencil aspect usable as an optimal-tiling
+    /// attachment (stencil shadow volumes), best precision first.
+    pub depth_stencil_format: Option<vk::Format>,
+    /// The core `depthClamp` feature is enabled (geometry beyond the far
+    /// plane is clamped instead of clipped).
+    pub depth_clamp: bool,
+    /// Nanoseconds per timestamp tick, or 0 when graphics/compute queues
+    /// cannot write timestamps.
+    pub timestamp_period: f32,
+}
+
+/// Is `format` a combined depth/stencil format?
+pub fn has_stencil(format: vk::Format) -> bool {
+    matches!(
+        format,
+        vk::Format::D32_SFLOAT_S8_UINT | vk::Format::D24_UNORM_S8_UINT | vk::Format::D16_UNORM_S8_UINT | vk::Format::S8_UINT
+    )
+}
+
+/// Is `format` a depth (or depth/stencil) format?
+pub fn is_depth(format: vk::Format) -> bool {
+    matches!(
+        format,
+        vk::Format::D32_SFLOAT
+            | vk::Format::D16_UNORM
+            | vk::Format::X8_D24_UNORM_PACK32
+            | vk::Format::D32_SFLOAT_S8_UINT
+            | vk::Format::D24_UNORM_S8_UINT
+            | vk::Format::D16_UNORM_S8_UINT
+    )
 }
 
 /// The Vulkan context shared by everything that renders.
@@ -255,28 +288,40 @@ impl Gfx {
             device_ext.push(khr::portability_subset::NAME.as_ptr());
         }
 
-        let ray_tracing_extensions = has_ext(&dev_exts, khr::acceleration_structure::NAME)
+        let acceleration_structure_extension = has_ext(&dev_exts, khr::acceleration_structure::NAME);
+        let ray_query_extension = has_ext(&dev_exts, khr::ray_query::NAME);
+        let ray_tracing_extensions = acceleration_structure_extension
             && has_ext(&dev_exts, khr::ray_tracing_pipeline::NAME)
             && has_ext(&dev_exts, khr::deferred_host_operations::NAME);
         let mut rt_features = vk::PhysicalDeviceRayTracingPipelineFeaturesKHR::default();
         let mut as_features = vk::PhysicalDeviceAccelerationStructureFeaturesKHR::default();
         let mut bda_features = vk::PhysicalDeviceBufferDeviceAddressFeatures::default();
+        let mut descriptor_indexing_features = vk::PhysicalDeviceDescriptorIndexingFeatures::default();
+        let mut ray_query_features = vk::PhysicalDeviceRayQueryFeaturesKHR::default();
         let mut supported2 = vk::PhysicalDeviceFeatures2::default()
             .push_next(&mut rt_features)
             .push_next(&mut as_features)
-            .push_next(&mut bda_features);
+            .push_next(&mut bda_features)
+            .push_next(&mut descriptor_indexing_features)
+            .push_next(&mut ray_query_features);
         unsafe { instance.get_physical_device_features2(physical, &mut supported2) };
         let ray_tracing = ray_tracing_extensions
             && rt_features.ray_tracing_pipeline == vk::TRUE
             && as_features.acceleration_structure == vk::TRUE
             && bda_features.buffer_device_address == vk::TRUE;
+        let ray_query = acceleration_structure_extension
+            && ray_query_extension
+            && as_features.acceleration_structure == vk::TRUE
+            && bda_features.buffer_device_address == vk::TRUE
+            && ray_query_features.ray_query == vk::TRUE
+            && descriptor_indexing_features.descriptor_binding_partially_bound == vk::TRUE;
         let (
             ray_tracing_scratch_alignment,
             ray_tracing_shader_group_handle_size,
             ray_tracing_shader_group_handle_alignment,
             ray_tracing_shader_group_base_alignment,
             ray_tracing_max_recursion_depth,
-        ) = if ray_tracing {
+        ) = if ray_tracing || ray_query {
             let mut rt_properties = vk::PhysicalDeviceAccelerationStructurePropertiesKHR::default();
             let mut pipeline_properties = vk::PhysicalDeviceRayTracingPipelinePropertiesKHR::default();
             let mut properties2 = vk::PhysicalDeviceProperties2::default()
@@ -293,26 +338,36 @@ impl Gfx {
         } else {
             (1, 0, 1, 1, 0)
         };
+        if ray_tracing || ray_query {
+            device_ext.push(khr::acceleration_structure::NAME.as_ptr());
+        }
         if ray_tracing {
             device_ext.extend_from_slice(&[
-                khr::acceleration_structure::NAME.as_ptr(),
                 khr::ray_tracing_pipeline::NAME.as_ptr(),
                 khr::deferred_host_operations::NAME.as_ptr(),
             ]);
+        }
+        if ray_query {
+            device_ext.push(khr::ray_query::NAME.as_ptr());
         }
 
         let supported = unsafe { instance.get_physical_device_features(physical) };
         let features = vk::PhysicalDeviceFeatures::default()
             .fill_mode_non_solid(supported.fill_mode_non_solid == vk::TRUE)
             .sampler_anisotropy(supported.sampler_anisotropy == vk::TRUE)
-            .geometry_shader(supported.geometry_shader == vk::TRUE);
+            .geometry_shader(supported.geometry_shader == vk::TRUE)
+            .depth_clamp(supported.depth_clamp == vk::TRUE);
         let mut v13 = vk::PhysicalDeviceVulkan13Features::default().dynamic_rendering(true);
         let mut enabled_rt =
             vk::PhysicalDeviceRayTracingPipelineFeaturesKHR::default().ray_tracing_pipeline(ray_tracing);
         let mut enabled_as =
-            vk::PhysicalDeviceAccelerationStructureFeaturesKHR::default().acceleration_structure(ray_tracing);
+            vk::PhysicalDeviceAccelerationStructureFeaturesKHR::default()
+                .acceleration_structure(ray_tracing || ray_query);
         let mut enabled_bda =
-            vk::PhysicalDeviceBufferDeviceAddressFeatures::default().buffer_device_address(ray_tracing);
+            vk::PhysicalDeviceBufferDeviceAddressFeatures::default().buffer_device_address(ray_tracing || ray_query);
+        let mut enabled_descriptor_indexing =
+            vk::PhysicalDeviceDescriptorIndexingFeatures::default().descriptor_binding_partially_bound(ray_query);
+        let mut enabled_ray_query = vk::PhysicalDeviceRayQueryFeaturesKHR::default().ray_query(ray_query);
         let priorities = [1.0f32];
         let queue_info =
             [vk::DeviceQueueCreateInfo::default().queue_family_index(queue_family).queue_priorities(&priorities)];
@@ -321,8 +376,15 @@ impl Gfx {
             .enabled_extension_names(&device_ext)
             .enabled_features(&features)
             .push_next(&mut v13);
+        if ray_tracing || ray_query {
+            device_info = device_info.push_next(&mut enabled_bda).push_next(&mut enabled_as);
+        }
         if ray_tracing {
-            device_info = device_info.push_next(&mut enabled_bda).push_next(&mut enabled_as).push_next(&mut enabled_rt);
+            device_info = device_info.push_next(&mut enabled_rt);
+        }
+        if ray_query {
+            device_info = device_info.push_next(&mut enabled_descriptor_indexing);
+            device_info = device_info.push_next(&mut enabled_ray_query);
         }
         let device =
             unsafe { instance.create_device(physical, &device_info, None) }.context("creating Vulkan device")?;
@@ -334,7 +396,7 @@ impl Gfx {
             device: device.clone(),
             physical_device: physical,
             debug_settings: Default::default(),
-            buffer_device_address: ray_tracing,
+            buffer_device_address: ray_tracing || ray_query,
             allocation_sizes: Default::default(),
         })
         .context("creating GPU allocator")?;
@@ -346,6 +408,19 @@ impl Gfx {
                     .flags(vk::CommandPoolCreateFlags::TRANSIENT | vk::CommandPoolCreateFlags::RESET_COMMAND_BUFFER),
                 None,
             )?
+        };
+
+        let depth_stencil_format =
+            [vk::Format::D32_SFLOAT_S8_UINT, vk::Format::D24_UNORM_S8_UINT, vk::Format::D16_UNORM_S8_UINT]
+                .into_iter()
+                .find(|format| {
+                    let properties = unsafe { instance.get_physical_device_format_properties(physical, *format) };
+                    properties.optimal_tiling_features.contains(vk::FormatFeatureFlags::DEPTH_STENCIL_ATTACHMENT)
+                });
+        let timestamp_period = if props.limits.timestamp_compute_and_graphics == vk::TRUE {
+            props.limits.timestamp_period
+        } else {
+            0.0
         };
 
         let counts = props.limits.framebuffer_color_sample_counts & props.limits.framebuffer_depth_sample_counts;
@@ -370,12 +445,16 @@ impl Gfx {
                 wireframe: supported.fill_mode_non_solid == vk::TRUE,
                 msaa,
                 ray_tracing,
+                ray_query,
                 geometry_shader: supported.geometry_shader == vk::TRUE,
                 ray_tracing_scratch_alignment,
                 ray_tracing_shader_group_handle_size,
                 ray_tracing_shader_group_handle_alignment,
                 ray_tracing_shader_group_base_alignment,
                 ray_tracing_max_recursion_depth,
+                depth_stencil_format,
+                depth_clamp: supported.depth_clamp == vk::TRUE,
+                timestamp_period,
             },
             device_name,
             api_version: props.api_version,

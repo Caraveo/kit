@@ -57,6 +57,10 @@ pub struct EntityData {
     pub rig: Option<crate::Rig>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rig_volume: Option<crate::RigVolume>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shadow_caster: Option<crate::ShadowCaster>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shadow_settings: Option<crate::ShadowSettings>,
     /// Labels for `Scene.FindTagged` and `HasTag`.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
@@ -120,6 +124,8 @@ fn entity_data(world: &World, e: Entity, id: u32, parent: Option<u32>) -> Entity
         diagram: world.get_cloned::<Diagram>(e),
         rig: world.get_cloned::<crate::Rig>(e),
         rig_volume: world.get_cloned::<crate::RigVolume>(e),
+        shadow_caster: world.get_cloned::<crate::ShadowCaster>(e),
+        shadow_settings: world.get_cloned::<crate::ShadowSettings>(e),
         tags: world.get::<crate::Tags>(e).map(|t| t.0.clone()).unwrap_or_default(),
         extra: world.get::<ExtraData>(e).map(|x| x.0.clone()).unwrap_or_default(),
     }
@@ -215,6 +221,12 @@ pub fn load_scene(world: &mut World, scene: &SceneFile) -> Result<Vec<Entity>> {
         }
         if let Some(v) = &d.rig_volume {
             world.insert(e, v.clone());
+        }
+        if let Some(c) = d.shadow_caster {
+            world.insert(e, c);
+        }
+        if let Some(s) = d.shadow_settings {
+            world.insert(e, s);
         }
         if !d.tags.is_empty() {
             world.insert(e, crate::Tags(d.tags.clone()));
@@ -329,6 +341,28 @@ mod tests {
         let json = save_scene(&w).to_json();
         assert!(json.contains("\"hologram\""), "{json}");
         assert!(json.contains("\"glow\": 3"), "{json}");
+    }
+
+    #[test]
+    fn shadow_components_round_trip() {
+        let mut w = World::new();
+        let sun = kit_scene::spawn_node(&mut w, "Sun", Transform::IDENTITY);
+        let mut light = Light::default();
+        light.shadow.technique = crate::ShadowTechnique::Volume;
+        light.shadow.soft.enabled = true;
+        light.shadow.receiver_layers = 0b11;
+        w.insert(sun, light);
+        w.insert(sun, crate::ShadowSettings { max_volume_lights: 2, ..Default::default() });
+        let rock = kit_scene::spawn_node(&mut w, "Rock", Transform::IDENTITY);
+        w.insert(rock, crate::ShadowCaster { cast: true, receive: false, layers: 4 });
+        let file = SceneFile::from_json(&save_scene(&w).to_json()).unwrap();
+        let mut w2 = World::new();
+        load_scene(&mut w2, &file).unwrap();
+        let sun = kit_scene::find_by_name(&w2, "Sun").unwrap();
+        assert_eq!(*w2.get::<Light>(sun).unwrap(), light);
+        assert_eq!(w2.get::<crate::ShadowSettings>(sun).unwrap().max_volume_lights, 2);
+        let rock = kit_scene::find_by_name(&w2, "Rock").unwrap();
+        assert!(!w2.get::<crate::ShadowCaster>(rock).unwrap().receive);
     }
 
     #[test]

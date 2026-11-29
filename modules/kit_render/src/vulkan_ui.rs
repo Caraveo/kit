@@ -1,16 +1,16 @@
 //! Interfaces (`.xui`) on top of the scene: draws the [`UiFrame`] that
 //! `kit_xui` tessellates each frame (the same triangles the editor shows).
 
-use super::{FRAMES, Renderer, Target, Texture};
+use super::{Renderer, Target, Texture, FRAMES};
 use anyhow::Result;
 use kit_ecs::World;
-use kit_graphics::{Blend, Buffer, Gfx, Image, MemoryLocation, PipelineDesc, ShaderModule, VertexLayout, vk};
+use kit_graphics::{vk, Blend, Buffer, Gfx, Image, MemoryLocation, PipelineDesc, ShaderModule, VertexLayout};
 use kit_xui::runtime::{UiFrame, UiTexture, UiVertex};
 use std::collections::HashMap;
 
 const SHADER: &str = r#"
 struct UiPush { screen: vec2<f32>, flags: u32, pad: u32 };
-var<push_constant> pc: UiPush;
+var<immediate> pc: UiPush;
 @group(0) @binding(0) var tex: texture_2d<f32>;
 @group(0) @binding(1) var smp: sampler;
 

@@ -167,9 +167,9 @@ pub fn window(ctx: &egui::Context, ed: &mut Editor, win: &mut SettingsWindow) {
                     crate::widgets::section_label(ui, "MCP (KIT AUTOMATION)");
                     ui.checkbox(&mut draft.mcp.enabled, "Enable local MCP");
                     ui.checkbox(&mut draft.mcp.auto_start, "Start MCP automatically")
-                        .on_hover_text("Starts the local STDIO server when this project opens.");
+                        .on_hover_text("Starts the project MCP endpoint when this project opens.");
                     ui.label(
-                        RichText::new("External AI clients connect through kit-mcp --stdio. MCP is project-local and has no network listener.")
+                        RichText::new("The editor manages a project-local loopback endpoint. AI clients can be configured to connect to it.")
                             .size(11.0)
                             .color(MUTED()),
                     );

@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.1.3: Volumetric shadows and release fixes
+
+- Synchronized the Kit engine and all six official Circuits at version 0.1.3.
+- Fixed the Kit release pipeline: Shaders Circuit test fixtures now follow the manifest version, so engine releases publish again.
+
+- Added the `kit_shadow` module: geometric stencil shadow volumes rendered with Z-fail (Carmack's reverse) and Z-pass where equivalent, for directional, point and spot lights, without ray-tracing hardware.
+- GPU compute silhouette extraction from cached mesh adjacency; exact GPU-side allocation; cached static volumes; frustum, light-range, distance and size culling; light scissors; budgets; two-sided extrusion for open meshes; safe handling of non-manifold, degenerate and invalid geometry.
+- Shadow technique per light (Scene default, Disabled, Shadow Mapping, Volumetric, Ray-Traced) and per scene (Shadow Settings component); existing scenes keep their classic per-light behavior.
+- Per-object Cast/Receive and 16 shadow layers; optional soft shadows by area-light sampling; debug views for volumes, silhouettes, facing, extrusion, stencil coverage, bounds and light influence; statistics in the editor footer.
+- Script API: `Light.ShadowTechnique`, `SetShadowTechnique`, `ShadowIntensity`, `SoftShadows`, `CastShadows`.
+- New example `examples/shadow-volumes` and benchmark `cargo run --release -p kit_render --example shadow_bench`.
+
 ## v0.1.2: Synchronized Kit and Circuit release
 
 - Synchronized the Kit engine and all six official Circuits at version 0.1.2.

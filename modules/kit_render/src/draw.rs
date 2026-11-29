@@ -25,12 +25,21 @@ pub struct FrameUniforms {
     pub light_color: [f32; 4],
     pub params: [f32; 4],
     pub inv_view_proj: [[f32; 4]; 4],
-    pub lights: [[[f32; 4]; 3]; kit_light::MAX_LIGHTS],
+    pub lights: [[[f32; 4]; 4]; kit_light::MAX_LIGHTS],
     pub shadow_view_proj: [[f32; 4]; 4],
     pub sky_top: [f32; 4],
     pub sky_horizon: [f32; 4],
     pub sky_bottom: [f32; 4],
     pub sky_sun: [f32; 4],
+    /// x: primary light casts rays, y: ray-query visibility is usable,
+    /// z: Radiant Shadow bias, w: Radiant Shadow strength.
+    pub ray_flags: [f32; 4],
+    /// x: primary light casts volumetric shadows.
+    pub volumetric_flags: [f32; 4],
+    /// Stencil shadow volumes: x mask valid, y primary light's mask channel
+    /// (-1 none), z primary light's receiver layers. Extra lights carry
+    /// their channel and receiver layers in `lights[i][3][2..4]`.
+    pub volume: [f32; 4],
 }
 
 /// Per-draw shader data (`Push` in shaders.wgsl).
@@ -49,7 +58,7 @@ pub fn frame_uniforms(world: &World, view: &View) -> FrameUniforms {
     let lights = kit_light::active_lights(world);
     let primary = kit_light::primary(&lights);
     let primary_index = kit_light::directional(&lights);
-    let mut gpu_lights = [[[0.0; 4]; 3]; kit_light::MAX_LIGHTS];
+    let mut gpu_lights = [[[0.0; 4]; 4]; kit_light::MAX_LIGHTS];
     for (slot, (_, light)) in
         gpu_lights.iter_mut().zip(lights.iter().enumerate().filter(|(i, _)| Some(*i) != primary_index))
     {
@@ -61,7 +70,8 @@ pub fn frame_uniforms(world: &World, view: &View) -> FrameUniforms {
         *slot = [
             light.position.extend(light.range).into(),
             light.direction.extend(outer).into(),
-            light.color.extend(kind).into(),
+            light.color.extend(kind + if light.cast_rays { 0.5 } else { 0.0 }).into(),
+            [light.shadow_bias, light.shadow_strength, -1.0, 0.0],
         ];
     }
     let sky = world.try_resource::<SkyFrame>().map(|sky| *sky).unwrap_or_default();
@@ -83,7 +93,50 @@ pub fn frame_uniforms(world: &World, view: &View) -> FrameUniforms {
         sky_horizon: sky.horizon.extend(sky.stars).into(),
         sky_bottom: sky.bottom.extend(sky.intensity).into(),
         sky_sun: sky.sun_direction.extend(sky.mode as f32).into(),
+        ray_flags: [
+            primary_index.map(|i| lights[i].cast_rays).unwrap_or(false) as u32 as f32,
+            0.0,
+            primary_index.map(|i| lights[i].shadow_bias).unwrap_or(0.02),
+            primary_index.map(|i| lights[i].shadow_strength).unwrap_or(1.0),
+        ],
+        volumetric_flags: [primary_index
+            .map(|i| lights[i].cast_volumetric_shadows)
+            .unwrap_or(false) as u32 as f32,
+            primary_index.map(|i| lights[i].volumetric_shadow_strength).unwrap_or(1.0),
+            0.0,
+            0.0],
+        volume: [0.0, -1.0, 0.0, 0.0],
     }
+}
+
+/// Point the shader at the shadow-mask channels of volume-shadowed lights
+/// (`channels`: light entity → channel). Uses the same light order as
+/// [`frame_uniforms`].
+pub fn apply_volume_channels(uniforms: &mut FrameUniforms, world: &World, channels: &[(Entity, u32)]) {
+    let lights = kit_light::active_lights(world);
+    let primary_index = kit_light::directional(&lights);
+    let channel_of = |e: Entity| channels.iter().find(|(le, _)| *le == e).map(|(_, c)| *c);
+    uniforms.volume = [1.0, -1.0, 0.0, 0.0];
+    if let Some(i) = primary_index {
+        if let Some(c) = channel_of(lights[i].entity) {
+            uniforms.volume[1] = c as f32;
+            uniforms.volume[2] = lights[i].shadow.receiver_layers as f32;
+        }
+    }
+    for (slot, light) in
+        uniforms.lights.iter_mut().zip(lights.iter().enumerate().filter(|(i, _)| Some(*i) != primary_index).map(|(_, l)| l))
+    {
+        if let Some(c) = channel_of(light.entity) {
+            slot[3][2] = c as f32;
+            slot[3][3] = light.shadow.receiver_layers as f32;
+        }
+    }
+}
+
+/// Shadow layers an entity receives on, as the shader reads them
+/// (`Push.surface.w` of lit meshes and terrain).
+fn receiver_layers(world: &World, e: Entity) -> f32 {
+    kit_gamesys::shadow::shadow_caster(world, e).receiver_layers() as f32
 }
 
 /// A range of an imported mesh drawn with one material.
@@ -314,6 +367,7 @@ pub fn draw_list<'a>(world: &World, view: &View, imported: impl Fn(&str) -> Opti
             let Some(transform) = world.get::<GlobalTransform>(e).map(|g| g.0) else { continue };
             let selected = view.selected.contains(&e) as u32 as f32;
             let ghost = view.ghosts.contains(&e);
+            let receive = receiver_layers(world, e);
             let mut part = |geometry: Geometry, first, count, material: Option<&Material>| {
                 let mut color = srgb_to_linear(model.color);
                 let mut texture = model.texture.clone();
@@ -347,12 +401,16 @@ pub fn draw_list<'a>(world: &World, view: &View, imported: impl Fn(&str) -> Opti
                         transform,
                         color,
                         [-(double_sided as u32 as f32), -cutoff, selected, unlit as u32 as f32],
-                        material.map_or([0.0; 4], |m| [m.roughness, m.metallic, 1.0, 0.0]),
+                        material.map_or([0.0, 0.0, 0.0, receive], |m| [m.roughness, m.metallic, 1.0, receive]),
                         material.map_or([0.0; 4], |m| [m.emission[0], m.emission[1], m.emission[2], 0.0]),
                     ),
                 };
                 if blend && !view.wireframe {
-                    blended.push(((view.view * transform.w_axis).z, DrawItem { pass: Pass::Blended, ..item }));
+                    // Transparent surfaces would read the shadow mask of
+                    // what is behind them: they do not receive volumes.
+                    let mut item = DrawItem { pass: Pass::Blended, ..item };
+                    item.uniforms.surface[3] = 0.0;
+                    blended.push(((view.view * transform.w_axis).z, item));
                 } else {
                     list.opaque.push(item);
                 }
@@ -366,7 +424,7 @@ pub fn draw_list<'a>(world: &World, view: &View, imported: impl Fn(&str) -> Opti
                         pass: Pass::Colored,
                         texture: String::new(),
                         fragment_shader: String::new(),
-                        uniforms: uniforms(transform, Vec4::ONE, [0.0, 0.0, selected, 0.0], [0.0; 4], [0.0; 4]),
+                        uniforms: uniforms(transform, Vec4::ONE, [0.0, 0.0, selected, 0.0], [0.0, 0.0, 0.0, receive], [0.0; 4]),
                     });
                 } else {
                     let asset = imported(&model.mesh_asset).and_then(|g| g.asset.as_ref());
@@ -398,7 +456,7 @@ pub fn draw_list<'a>(world: &World, view: &View, imported: impl Fn(&str) -> Opti
             let sel = view.selected.contains(&e) as u32 as f32;
             list.terrains.push(TerrainDraw {
                 entity: e,
-                uniforms: uniforms(g, Vec4::ONE, [0.0, 0.0, sel, 0.0], [0.0; 4], [0.0; 4]),
+                uniforms: uniforms(g, Vec4::ONE, [0.0, 0.0, sel, 0.0], [0.0, 0.0, 0.0, receiver_layers(world, e)], [0.0; 4]),
             });
         }
     }
@@ -476,6 +534,132 @@ pub fn draw_list<'a>(world: &World, view: &View, imported: impl Fn(&str) -> Opti
     list
 }
 
+/// One opaque mesh range that may cast stencil shadow volumes.
+#[derive(Clone, Debug)]
+pub struct ShadowCasterItem {
+    pub entity: Entity,
+    pub geometry: Geometry,
+    pub first: u32,
+    /// `None`: the whole mesh.
+    pub count: Option<u32>,
+    pub model: Mat4,
+    /// Double-sided material: every triangle casts.
+    pub double_sided: bool,
+    /// Animated (frame-swapping) or CPU-deformed: regenerated every frame.
+    pub dynamic: bool,
+    /// Changes when the vertex contents change (animation frame, deformation revision).
+    pub content: u64,
+    /// Deformed meshes in the colored (terrain) vertex layout.
+    pub colored: bool,
+    pub layers: u32,
+}
+
+/// Everything that may cast shadow volumes, plus what was left out and why.
+#[derive(Clone, Debug, Default)]
+pub struct ShadowCasterList {
+    pub items: Vec<ShadowCasterItem>,
+    /// Terrains with their transform and caster layers.
+    pub terrains: Vec<(Entity, Mat4, u32)>,
+    /// Blended (transparent) parts: they keep the other shadow techniques.
+    pub transparent: u32,
+    /// Alpha-tested parts (cutout foliage): a closed volume of the card would
+    /// shadow the holes too, so they do not cast volumes.
+    pub alpha_tested: u32,
+}
+
+/// Collect shadow-volume casters: the opaque parts the draw list would
+/// draw (same visibility, animation frame and deformation rules), view
+/// independent.
+pub fn shadow_casters<'a>(world: &World, imported: impl Fn(&str) -> Option<&'a ImportedGeometry>) -> ShadowCasterList {
+    let mut out = ShadowCasterList::default();
+    let elapsed = world.try_resource::<kit_core::Time>().map_or(0.0, |time| time.elapsed);
+    let deformed = world.try_resource::<Deformed>();
+    let deformed = deformed.as_deref();
+    if let Some(models) = world.storage::<Model>() {
+        for (e, model) in models.iter().filter(|(e, model)| model.visible && kit_scene::is_active(world, *e)) {
+            let caster = kit_gamesys::shadow::shadow_caster(world, e);
+            let layers = caster.caster_layers();
+            if layers == 0 {
+                continue;
+            }
+            let Some(model_matrix) = world.get::<GlobalTransform>(e).map(|g| g.0) else { continue };
+            if !model_matrix.is_finite() || model_matrix.determinant().abs() <= 1e-12 {
+                continue;
+            }
+            let mut push = |geometry: Geometry,
+                            first: u32,
+                            count: Option<u32>,
+                            material: Option<&Material>,
+                            dynamic: bool,
+                            content: u64,
+                            colored: bool| {
+                let alpha = srgb_to_linear(model.color).w * material.map_or(1.0, |m| m.color[3]);
+                if alpha < 0.999 || material.is_some_and(|m| m.blended) {
+                    out.transparent += 1;
+                    return;
+                }
+                if material.is_some_and(|m| m.cutoff > 0.0) {
+                    out.alpha_tested += 1;
+                    return;
+                }
+                out.items.push(ShadowCasterItem {
+                    entity: e,
+                    geometry,
+                    first,
+                    count,
+                    model: model_matrix,
+                    double_sided: material.is_some_and(|m| m.double_sided),
+                    dynamic,
+                    content,
+                    colored,
+                    layers,
+                });
+            };
+            if let Some(mesh) = deformed.and_then(|d| d.meshes.get(&e)) {
+                if mesh.colors.is_some() {
+                    push(Geometry::Deformed(e), 0, None, None, true, mesh.revision, true);
+                } else {
+                    let asset = imported(&model.mesh_asset).and_then(|g| g.asset.as_ref());
+                    for range in &mesh.parts {
+                        let material = asset.and_then(|a| a.materials.get(range.material));
+                        push(Geometry::Deformed(e), range.first, Some(range.count), material, true, mesh.revision, false);
+                    }
+                }
+            } else if model.mesh_asset.is_empty() {
+                push(Geometry::Builtin(model.mesh), 0, None, None, false, 0, false);
+            } else if let Some(geometry) = imported(&model.mesh_asset) {
+                let animated = model.animation_enabled && geometry.frames.len() > 1;
+                let frame = geometry.asset.as_ref().filter(|_| model.animation_enabled).map_or(0, |asset| match model.clock {
+                    Some(clock) => asset.frame(&model.animation, clock, 1.0, model.animation_loop),
+                    None => asset.frame(&model.animation, elapsed, model.animation_speed, model.animation_loop),
+                });
+                for range in &geometry.frames[frame] {
+                    let material = geometry.asset.as_ref().map(|asset| &asset.materials[range.material]);
+                    push(
+                        Geometry::Imported(model.mesh_asset.clone()),
+                        range.first,
+                        Some(range.count),
+                        material,
+                        animated,
+                        frame as u64,
+                        false,
+                    );
+                }
+            }
+        }
+    }
+    if let Some(terrains) = world.storage::<Terrain>() {
+        for (e, _) in terrains.iter().filter(|(e, _)| kit_scene::is_active(world, *e)) {
+            let layers = kit_gamesys::shadow::shadow_caster(world, e).caster_layers();
+            let Some(g) = world.get::<GlobalTransform>(e).map(|g| g.0) else { continue };
+            if layers != 0 && g.is_finite() {
+                out.terrains.push((e, g, layers));
+            }
+        }
+    }
+    out
+}
+
 /// Live fog clouds as soft, camera-facing layers.
 fn fog_items(world: &World, view: &View, blended: &mut Vec<(f32, DrawItem)>) {
     let (Some(states), Some(emitters)) = (world.storage::<kit_fog::FogState>(), world.storage::<kit_fog::FogEmitter>())
@@ -522,7 +706,12 @@ fn fog_items(world: &World, view: &View, blended: &mut Vec<(f32, DrawItem)>) {
                         model,
                         color.truncate().extend(alpha),
                         [0.0, 0.0, 0.0, 1.0],
-                        [round, 0.0, 0.0, 0.0],
+                        [
+                            round,
+                            1.0,
+                            emitter.shadow_samples.clamp(1, 16) as f32,
+                            emitter.shadow_softness.clamp(0.0, 3.0),
+                        ],
                         emission.extend(1.0).into(),
                     ),
                 },

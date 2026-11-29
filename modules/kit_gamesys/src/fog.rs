@@ -41,6 +41,10 @@ pub struct FogEmitter {
     pub drift: Vec3,
     pub turbulence: f32,
     pub density: f32,
+    /// Number of light samples used to shade each fog cloud.
+    pub shadow_samples: u32,
+    /// Width of the cloud-depth sampling interval in cloud radii.
+    pub shadow_softness: f32,
     pub color: Vec4,
     pub texture: String,
 }
@@ -58,6 +62,8 @@ impl Default for FogEmitter {
             drift: Vec3::new(0.15, 0.05, 0.0),
             turbulence: 0.25,
             density: 0.35,
+            shadow_samples: 8,
+            shadow_softness: 1.0,
             color: Vec4::new(0.68, 0.75, 0.9, 1.0),
             texture: String::new(),
         }

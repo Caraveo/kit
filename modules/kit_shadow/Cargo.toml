@@ -1,0 +1,25 @@
+[package]
+name = "kit_shadow"
+description = "Kit module: geometric stencil shadow volumes (Z-fail) for the native Vulkan renderer — adjacency, GPU silhouette extrusion, culling, caching and the shadow mask."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[features]
+default = ["vulkan"]
+# The Vulkan backend (compute extrusion, stencil pipelines). The CPU half
+# (adjacency, reference extrusion, culling) builds without it.
+vulkan = ["dep:kit_graphics"]
+
+[dependencies]
+kit_ecs.workspace = true
+kit_scene.workspace = true
+kit_gamesys.workspace = true
+kit_graphics = { workspace = true, optional = true }
+glam.workspace = true
+bytemuck.workspace = true
+log.workspace = true
+anyhow.workspace = true
+
+[dev-dependencies]
+naga.workspace = true

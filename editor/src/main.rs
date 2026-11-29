@@ -18,6 +18,8 @@ mod export_wizard;
 mod gizmos;
 mod hooks;
 mod markdown;
+mod mcp;
+mod mcp_clients;
 mod model_import;
 mod move_gizmo;
 mod native_circuit;
@@ -274,6 +276,7 @@ struct EditorApp {
     title: String,
     /// What the window's pointer is set to (scripts can lock / hide it).
     pointer: kit::engine::winit_input::Pointer,
+    mcp: Option<mcp::McpProcess>,
 }
 
 // ------------------------------------------------------------- recent projects
@@ -577,8 +580,43 @@ impl EditorApp {
                 self.ui.close_interface();
                 self.ui.reset_asset_preview(&mut self.editor);
                 remember(&mut self.ui.recent, path);
+                self.sync_mcp();
             }
             Err(e) => self.editor.report(Err(e)),
+        }
+
+    }
+
+    fn sync_mcp(&mut self) {
+        let desired = self.editor.project.as_ref().and_then(|project| {
+            let installed = kit_circuit::install::installed(project.root())
+                .ok()
+                .is_some_and(|circuits| circuits.iter().any(|c| c.lock.id == "kit.mcp"));
+            (installed && project.config.mcp.enabled && project.config.mcp.auto_start).then(|| project.root().to_path_buf())
+        });
+
+        if let Some(process) = &mut self.mcp {
+            let same_project = desired.as_deref().is_some_and(|root| process.is_for(root));
+            let exited = process.exited().unwrap_or(true);
+            if !same_project || exited {
+                process.stopped();
+                self.mcp = None;
+            }
+        }
+        if self.mcp.is_none() {
+            if let Some(root) = desired {
+                match mcp::McpProcess::start(&root) {
+                    Ok(process) => {
+                        self.editor.notify(format!("MCP running at {}", process.address));
+                        match mcp::executable().and_then(|executable| mcp_clients::install(&root, &executable)) {
+                            Ok(()) => {}
+                            Err(error) => self.editor.report(Err(error.context("configuring AI clients for Kit MCP"))),
+                        }
+                        self.mcp = Some(process);
+                    }
+                    Err(error) => self.editor.report(Err(error.context("starting project MCP"))),
+                }
+            }
         }
     }
 
@@ -722,6 +760,7 @@ impl EditorApp {
     }
 
     fn frame(&mut self, event_loop: &ActiveEventLoop) -> Result<()> {
+        self.sync_mcp();
         let now = Instant::now();
         let dt = (now - self.last).as_secs_f32().min(0.25);
         self.last = now;
@@ -842,6 +881,7 @@ impl EditorApp {
                 view.time = ed.app.world.resource::<kit::core::Time>().elapsed as f32;
                 let target = Target { image: image.image, view: image.view, extent, format: VIEWPORT_FORMAT };
                 gpu.renderer.render(gfx, cmd, frame.frame_index, &target, &view, &ed.app.world)?;
+                self.ui.shadow_stats = gpu.renderer.shadow_stats().filter(|stats| stats.volume_lights > 0);
                 gfx.image_barrier(
                     cmd,
                     image.image,
@@ -1009,6 +1049,7 @@ impl EditorApp {
     }
 
     fn shutdown(&mut self) {
+        self.mcp.take();
         self.editor.stop();
         if !self.popups.is_empty() {
             if let Some(gpu) = &self.gpu {
@@ -1296,6 +1337,7 @@ fn run(project: Option<PathBuf>, auto: Automation) -> Result<()> {
         error: None,
         title: String::new(),
         pointer: Default::default(),
+        mcp: None,
     };
     let mut builder = EventLoop::builder();
     #[cfg(target_os = "linux")]

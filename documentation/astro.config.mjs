@@ -62,7 +62,7 @@ export default defineConfig({
 				},
 				{
 					label: 'Engine',
-					items: ['engine/architecture', 'engine/rust-api', 'engine/build-from-source'],
+					items: ['engine/architecture', 'engine/shadow-volumes', 'engine/rust-api', 'engine/build-from-source'],
 				},
 				{
 					label: 'Reference',

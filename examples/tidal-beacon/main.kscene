@@ -16769,7 +16769,7 @@
     },
     {
       "id": 3,
-      "name": "Low sun",
+      "name": "",
       "transform": {
         "translation": [
           25.0,
@@ -16794,12 +16794,16 @@
         "cone_angle": 45.0,
         "cast_shadows": true,
         "cast_rays": true,
+        "cast_volumetric_shadows": true,
+        "shadow_bias": 0.5,
+        "shadow_strength": 4.0,
+        "volumetric_shadow_strength": 8.0,
         "color": [
-          1.0,
-          0.73,
-          0.51
+          0.9647059,
+          0.8745098,
+          0.81960785
         ],
-        "intensity": 0.7
+        "intensity": 0.15
       }
     },
     {
@@ -17029,7 +17033,7 @@
       "name": "Beacon lens",
       "transform": {
         "translation": [
-          -6.0,
+          -6.01258,
           11.344177,
           -3.0
         ],
@@ -18103,9 +18107,9 @@
       "name": "Twilight grading",
       "transform": {
         "translation": [
-          0.0,
-          0.0,
-          0.0
+          2.2078018,
+          5.759718,
+          -1.2662735
         ],
         "rotation": [
           0.0,
@@ -18145,13 +18149,13 @@
           },
           "focus": {
             "mode": "On",
-            "distance": 27.0,
-            "range": 20.0,
-            "strength": 0.18
+            "distance": 49.0,
+            "range": 8.3,
+            "strength": 0.07
           },
           "ambient": {
             "mode": "On",
-            "radius": 1.25,
+            "radius": 2.85,
             "strength": 1.45,
             "quality": "High"
           },
@@ -18162,271 +18166,35 @@
           },
           "fog": {
             "mode": "On",
-            "density": 0.012,
+            "density": 0.05,
             "tint": [
               0.92,
               0.66,
               0.47
             ],
-            "scattering": 0.32,
-            "max_distance": 240.0
+            "scattering": 1.48,
+            "max_distance": 110.0,
+            "shadow_samples": 32,
+            "shadow_strength": 8.0,
+            "shadow_density": 7.1
           }
         }
       }
     },
     {
       "id": 40,
-      "name": "Overlook camera",
-      "transform": {
-        "translation": [
-          23.0,
-          15.5,
-          31.0
-        ],
-        "rotation": [
-          -0.096953884,
-          0.32282704,
-          0.033265628,
-          0.9408911
-        ],
-        "scale": [
-          1.0,
-          1.0,
-          1.0
-        ]
-      },
-      "camera": {
-        "projection": {
-          "kind": "Perspective",
-          "fov_y": 48.0,
-          "near": 0.05,
-          "far": 500.0
-        },
-        "clear_color": [
-          0.14,
-          0.21,
-          0.32,
-          1.0
-        ],
-        "active": true
-      }
-    },
-    {
-      "id": 41,
-      "name": "Tidal Beacon flythrough",
-      "transform": {
-        "translation": [
-          0.0,
-          0.0,
-          0.0
-        ],
-        "rotation": [
-          0.0,
-          0.0,
-          0.0,
-          1.0
-        ],
-        "scale": [
-          1.0,
-          1.0,
-          1.0
-        ]
-      },
-      "cinematic": {
-        "fade_in": 0.75,
-        "fade_out": 0.8,
-        "letterbox": true,
-        "loop": true,
-        "play_on_start": true,
-        "skippable": true
-      }
-    },
-    {
-      "id": 42,
-      "name": "Establishing overlook",
-      "parent": 41,
-      "transform": {
-        "translation": [
-          23.0,
-          15.5,
-          31.0
-        ],
-        "rotation": [
-          -0.096953884,
-          0.32282704,
-          0.033265628,
-          0.9408911
-        ],
-        "scale": [
-          1.0,
-          1.0,
-          1.0
-        ]
-      },
-      "camera": {
-        "projection": {
-          "kind": "Perspective",
-          "fov_y": 48.0,
-          "near": 0.05,
-          "far": 500.0
-        },
-        "clear_color": [
-          0.14,
-          0.21,
-          0.32,
-          1.0
-        ],
-        "active": false
-      },
-      "cinematic_shot": {
-        "blend": 2.4,
-        "duration": 5.0,
-        "transition": "blend"
-      }
-    },
-    {
-      "id": 43,
-      "name": "Shoreline approach",
-      "parent": 41,
-      "transform": {
-        "translation": [
-          10.0,
-          3.65,
-          17.0
-        ],
-        "rotation": [
-          0.030480588,
-          0.33355826,
-          -0.010791047,
-          0.9421748
-        ],
-        "scale": [
-          1.0,
-          1.0,
-          1.0
-        ]
-      },
-      "camera": {
-        "projection": {
-          "kind": "Perspective",
-          "fov_y": 48.0,
-          "near": 0.05,
-          "far": 500.0
-        },
-        "clear_color": [
-          0.14,
-          0.21,
-          0.32,
-          1.0
-        ],
-        "active": false
-      },
-      "cinematic_shot": {
-        "blend": 2.4,
-        "duration": 6.5,
-        "transition": "blend"
-      }
-    },
-    {
-      "id": 44,
-      "name": "Lantern gallery",
-      "parent": 41,
-      "transform": {
-        "translation": [
-          3.0,
-          9.2,
-          9.0
-        ],
-        "rotation": [
-          -0.031570222,
-          0.31605262,
-          0.010523408,
-          0.94815785
-        ],
-        "scale": [
-          1.0,
-          1.0,
-          1.0
-        ]
-      },
-      "camera": {
-        "projection": {
-          "kind": "Perspective",
-          "fov_y": 48.0,
-          "near": 0.05,
-          "far": 500.0
-        },
-        "clear_color": [
-          0.14,
-          0.21,
-          0.32,
-          1.0
-        ],
-        "active": false
-      },
-      "cinematic_shot": {
-        "blend": 2.4,
-        "duration": 6.0,
-        "transition": "blend"
-      }
-    },
-    {
-      "id": 45,
-      "name": "Ocean reveal",
-      "parent": 41,
-      "transform": {
-        "translation": [
-          -26.0,
-          18.0,
-          15.0
-        ],
-        "rotation": [
-          -0.13925496,
-          -0.30189693,
-          -0.044626348,
-          0.9420588
-        ],
-        "scale": [
-          1.0,
-          1.0,
-          1.0
-        ]
-      },
-      "camera": {
-        "projection": {
-          "kind": "Perspective",
-          "fov_y": 48.0,
-          "near": 0.05,
-          "far": 500.0
-        },
-        "clear_color": [
-          0.14,
-          0.21,
-          0.32,
-          1.0
-        ],
-        "active": false
-      },
-      "cinematic_shot": {
-        "blend": 2.4,
-        "duration": 7.0,
-        "transition": "blend"
-      }
-    },
-    {
-      "id": 46,
       "name": "Sweeping beacon light",
       "transform": {
         "translation": [
-          -6.0,
+          -4.7159004,
           11.344177,
           -3.0
         ],
         "rotation": [
+          -0.09156098,
           0.0,
           0.0,
-          -0.0,
-          1.0
+          0.9957995
         ],
         "scale": [
           1.0,
@@ -18436,23 +18204,27 @@
       },
       "light": {
         "kind": "spot",
-        "range": 56.0,
-        "cone_angle": 28.0,
+        "range": 284.8,
+        "cone_angle": 14.0,
         "cast_shadows": true,
-        "cast_rays": false,
+        "cast_rays": true,
+        "cast_volumetric_shadows": false,
+        "shadow_bias": 0.02,
+        "shadow_strength": 2.32,
+        "volumetric_shadow_strength": 1.0,
         "color": [
-          1.0,
-          0.73,
-          0.39
+          0.85882354,
+          0.7137255,
+          0.6156863
         ],
-        "intensity": 9.0
+        "intensity": 4.0
       },
       "script": {
         "path": "scripts/BeaconSweep.x"
       }
     },
     {
-      "id": 47,
+      "id": 41,
       "name": "Visible lighthouse beam",
       "transform": {
         "translation": [
@@ -18489,7 +18261,7 @@
       }
     },
     {
-      "id": 48,
+      "id": 42,
       "name": "Firefly 01",
       "transform": {
         "translation": [
@@ -18535,7 +18307,7 @@
       }
     },
     {
-      "id": 49,
+      "id": 43,
       "name": "Firefly 02",
       "transform": {
         "translation": [
@@ -18581,7 +18353,7 @@
       }
     },
     {
-      "id": 50,
+      "id": 44,
       "name": "Firefly 03",
       "transform": {
         "translation": [
@@ -18627,7 +18399,7 @@
       }
     },
     {
-      "id": 51,
+      "id": 45,
       "name": "Firefly 04",
       "transform": {
         "translation": [
@@ -18673,7 +18445,7 @@
       }
     },
     {
-      "id": 52,
+      "id": 46,
       "name": "Firefly 05",
       "transform": {
         "translation": [
@@ -18719,7 +18491,7 @@
       }
     },
     {
-      "id": 53,
+      "id": 47,
       "name": "Firefly 06",
       "transform": {
         "translation": [
@@ -18765,7 +18537,7 @@
       }
     },
     {
-      "id": 54,
+      "id": 48,
       "name": "Firefly 07",
       "transform": {
         "translation": [
@@ -18808,6 +18580,43 @@
           "Radius": 2.25,
           "Speed": 1.1
         }
+      }
+    },
+    {
+      "id": 49,
+      "name": "Camera",
+      "transform": {
+        "translation": [
+          -28.649517,
+          15.656923,
+          19.75474
+        ],
+        "rotation": [
+          0.22637822,
+          0.30034155,
+          0.05644379,
+          -0.92485785
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "camera": {
+        "projection": {
+          "kind": "Perspective",
+          "fov_y": 54.0,
+          "near": 0.05,
+          "far": 500.0
+        },
+        "clear_color": [
+          0.063,
+          0.063,
+          0.09,
+          1.0
+        ],
+        "active": true
       }
     }
   ]

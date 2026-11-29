@@ -217,11 +217,26 @@ pub struct FogFx {
     pub scattering: f32,
     /// Maximum ray distance in world units.
     pub max_distance: f32,
+    /// Number of samples used to march through the fog.
+    pub shadow_samples: u32,
+    /// Strength of shadowing applied to fog scattering.
+    pub shadow_strength: f32,
+    /// Darkening curve applied to partial volumetric shadow visibility.
+    pub shadow_density: f32,
 }
 
 impl Default for FogFx {
     fn default() -> Self {
-        Self { mode: Override::Inherit, density: 0.0, tint: glam::Vec3::ONE, scattering: 0.0, max_distance: 100.0 }
+        Self {
+            mode: Override::Inherit,
+            density: 0.0,
+            tint: glam::Vec3::ONE,
+            scattering: 0.0,
+            max_distance: 100.0,
+            shadow_samples: 12,
+            shadow_strength: 1.0,
+            shadow_density: 1.0,
+        }
     }
 }
 
