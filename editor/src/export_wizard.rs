@@ -166,7 +166,15 @@ pub fn window(ctx: &egui::Context, ed: &mut Editor, wiz: &mut ExportWizard) -> W
                 .inner_margin(Margin::same(20)),
         )
         .show(ctx, |ui| {
-            ui.set_width(560.0);
+            // Fit the screen (or the popup window) and scroll when a platform's
+            // panel (a Hook's settings) is taller than the space.
+            let screen = ui.ctx().content_rect();
+            ui.set_width((screen.width() - 48.0).clamp(320.0, 560.0));
+            egui::ScrollArea::vertical()
+                .id_salt("export_body")
+                .auto_shrink([false, true])
+                .max_height((screen.height() - 90.0).max(200.0))
+                .show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label(RichText::new(format!("Ship “{title}”")).size(18.0).strong().color(TEXT_STRONG()));
                 if hook_manager {
@@ -381,6 +389,7 @@ pub fn window(ctx: &egui::Context, ed: &mut Editor, wiz: &mut ExportWizard) -> W
                 }
                 _ => {}
             }
+                });
         });
     if !open && !ed.exporting() {
         wiz.hook.flush();

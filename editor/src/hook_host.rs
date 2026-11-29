@@ -743,7 +743,7 @@ fn spawn_stage(hook: &External, stage: Stage, request: &Path, work_dir: &Path) -
 
 // ---------------------------------------------------------------- UI
 
-#[derive(Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 enum Tab {
     #[default]
     Settings,
@@ -812,6 +812,17 @@ fn project_version(ed: &Editor) -> String {
         .unwrap_or_default()
 }
 
+/// Wrapped text indented under a row (long text never widens the dialog).
+fn note(ui: &mut egui::Ui, indent: f32, text: impl Into<egui::WidgetText>) {
+    ui.horizontal_top(|ui| {
+        ui.add_space(indent);
+        ui.vertical(|ui| {
+            ui.set_max_width(ui.available_width());
+            ui.add(egui::Label::new(text).wrap());
+        });
+    });
+}
+
 fn status_color(s: CheckStatus) -> Color32 {
     match s {
         CheckStatus::Ready => AXIS_Y(),
@@ -838,7 +849,8 @@ fn field_ui(ui: &mut egui::Ui, key: &str, f: &Field, settings: &mut toml::Table,
     ui.horizontal(|ui| {
         let label = RichText::new(&f.label).size(12.0).color(if focused { ACCENT() } else { LABEL() });
         ui.add_sized([150.0, 20.0], egui::Label::new(label).truncate());
-        let width = (ui.available_width() - 28.0).max(80.0);
+        // Leave room for the ↗ link button (and its spacing) on every row.
+        let width = (ui.available_width() - 44.0).max(80.0);
         match f.kind {
             FieldType::Text | FieldType::Path => {
                 let mut text = get(settings, key).and_then(|v| v.as_str()).unwrap_or_default().to_owned();
@@ -934,17 +946,14 @@ fn field_ui(ui: &mut egui::Ui, key: &str, f: &Field, settings: &mut toml::Table,
         }
     });
     if !f.help.is_empty() || f.fulfilment == Some(Fulfilment::Manual) {
-        ui.horizontal(|ui| {
-            ui.add_space(154.0);
-            let mut text = f.help.clone();
-            if f.fulfilment == Some(Fulfilment::Manual) {
-                if !text.is_empty() {
-                    text.push(' ');
-                }
-                text.push_str("Completed on the platform's site; Kit only checks it.");
+        let mut text = f.help.clone();
+        if f.fulfilment == Some(Fulfilment::Manual) {
+            if !text.is_empty() {
+                text.push(' ');
             }
-            ui.label(RichText::new(text).size(10.5).color(MUTED()));
-        });
+            text.push_str("Completed on the platform's site; Kit only checks it.");
+        }
+        note(ui, 154.0, RichText::new(text).size(10.5).color(MUTED()));
     }
     changed
 }
@@ -952,6 +961,7 @@ fn field_ui(ui: &mut egui::Ui, key: &str, f: &Field, settings: &mut toml::Table,
 /// The Hook panel inside Export, for a staged Hook. Returns nothing; all
 /// actions start background jobs.
 pub fn panel(ui: &mut egui::Ui, ed: &mut Editor, st: &mut HookPanel, platform: &Platform, external: &'static External) {
+    ui.set_max_width(ui.available_width());
     st.load(ed, external);
     // Background job progress.
     if let Some(job) = st.job.as_mut() {
@@ -987,7 +997,7 @@ pub fn panel(ui: &mut egui::Ui, ed: &mut Editor, st: &mut HookPanel, platform: &
         ui.selectable_value(&mut st.tab, Tab::History, "History");
     });
     ui.separator();
-    egui::ScrollArea::vertical().id_salt(("hook_panel", platform.id)).max_height(300.0).show(ui, |ui| match st.tab {
+    egui::ScrollArea::vertical().id_salt(("hook_panel", platform.id)).auto_shrink([false, true]).max_height(320.0).show(ui, |ui| match st.tab {
         Tab::Settings => settings_tab(ui, st),
         Tab::Readiness => readiness_tab(ui, st, &site),
         Tab::History => history_tab(ui, st),
@@ -1008,7 +1018,7 @@ fn settings_tab(ui: &mut egui::Ui, st: &mut HookPanel) {
             .default_open(section.id == schema.sections[0].id || st.focus.as_deref().is_some_and(|f| f.starts_with(&section.id)))
             .show(ui, |ui| {
                 if !section.description.is_empty() {
-                    ui.label(RichText::new(&section.description).size(11.0).color(MUTED()));
+                    note(ui, 0.0, RichText::new(&section.description).size(11.0).color(MUTED()));
                 }
                 for f in &section.fields {
                     if !f.visible_if.is_empty() && get(&st.settings, &f.visible_if).and_then(|v| v.as_bool()) != Some(true) {
@@ -1020,10 +1030,7 @@ fn settings_tab(ui: &mut egui::Ui, st: &mut HookPanel) {
                         st.dirty_since = Some(Instant::now());
                     }
                     for p in problems.iter().filter(|p| p.key == key) {
-                        ui.horizontal(|ui| {
-                            ui.add_space(154.0);
-                            ui.label(RichText::new(&p.message).size(10.5).color(status_color(p.status)));
-                        });
+                        note(ui, 154.0, RichText::new(&p.message).size(10.5).color(status_color(p.status)));
                     }
                 }
             });
@@ -1048,7 +1055,7 @@ fn readiness_tab(ui: &mut egui::Ui, st: &mut HookPanel, site: &str) {
         for c in last.checks.iter().filter(|c| c.section == section) {
             ui.horizontal(|ui| {
                 pill(ui, &c.status.label(site), status_color(c.status));
-                ui.label(RichText::new(&c.label).size(12.0).color(TEXT()));
+                ui.add(egui::Label::new(RichText::new(&c.label).size(12.0).color(TEXT())).truncate());
                 if let Some(field) = &c.field {
                     if ui.small_button("Fix").clicked() {
                         st.focus = Some(field.clone());
@@ -1062,10 +1069,7 @@ fn readiness_tab(ui: &mut egui::Ui, st: &mut HookPanel, site: &str) {
                 }
             });
             if !c.detail.is_empty() {
-                ui.horizontal(|ui| {
-                    ui.add_space(12.0);
-                    ui.label(RichText::new(&c.detail).size(10.5).color(MUTED()));
-                });
+                note(ui, 12.0, RichText::new(&c.detail).size(10.5).color(MUTED()));
             }
         }
     }
@@ -1089,7 +1093,8 @@ fn history_tab(ui: &mut egui::Ui, st: &HookPanel) {
             if let Some(b) = &r.platform_build {
                 ui.label(RichText::new(format!("Build {b}")).size(11.0).monospace().color(LABEL()));
             }
-            ui.label(RichText::new(&r.message).size(11.0).color(MUTED()));
+            ui.add(egui::Label::new(RichText::new(&r.message).size(11.0).color(MUTED())).truncate())
+                .on_hover_text(&r.message);
         });
     }
 }
@@ -1174,8 +1179,8 @@ fn actions(ui: &mut egui::Ui, ed: &mut Editor, st: &mut HookPanel, external: &'s
         ui.horizontal(|ui| {
             ui.spinner();
             let text = job.progress.as_ref().map_or_else(|| format!("{}…", stage_label(job.record.stage)), |p| p.0.clone());
-            ui.label(RichText::new(text).size(12.0).color(LABEL()));
             ui.label(RichText::new(format!("{}s", job.started.elapsed().as_secs())).size(10.5).color(MUTED()));
+            ui.add(egui::Label::new(RichText::new(text).size(12.0).color(LABEL())).truncate());
         });
         if let Some(f) = job.progress.as_ref().and_then(|p| p.1) {
             ui.add(egui::ProgressBar::new(f.clamp(0.0, 1.0)).desired_height(6.0));
@@ -1248,7 +1253,7 @@ fn actions(ui: &mut egui::Ui, ed: &mut Editor, st: &mut HookPanel, external: &'s
 fn log_view(ui: &mut egui::Ui, log: &[String]) {
     egui::ScrollArea::vertical().id_salt("hook_log").max_height(140.0).stick_to_bottom(true).show(ui, |ui| {
         for line in log {
-            ui.label(RichText::new(line).size(10.5).monospace().color(LABEL()));
+            ui.add(egui::Label::new(RichText::new(line).size(10.5).monospace().color(LABEL())).wrap());
         }
     });
 }
@@ -1515,6 +1520,80 @@ sleep 30
         let h = history("fake", None);
         assert_eq!(h.len(), 5);
         assert_eq!(h.last().unwrap().status, JobStatus::Interrupted);
+        *TEST_ROOT.lock().unwrap() = None;
+    }
+
+    /// The Steam panel's long help and readiness text wraps inside the Export
+    /// dialog instead of widening it (it used to push the dialog off screen).
+    #[test]
+    fn the_panel_never_grows_wider_than_the_dialog() {
+        let root = tempfile::tempdir().unwrap();
+        *TEST_ROOT.lock().unwrap() = Some(root.path().to_path_buf());
+        let hook_dir = root.path().join("steam");
+        std::fs::create_dir_all(hook_dir.join("schemas")).unwrap();
+        std::fs::write(hook_dir.join("schemas/config.toml"), include_str!("../../hook/steam/schemas/config.toml")).unwrap();
+        let manifest = kit_hook_sdk::HookManifest::parse(include_str!("../../hook/steam/hook.toml")).unwrap();
+        let external: &'static External = Box::leak(Box::new(External {
+            dir: hook_dir.clone(),
+            command: "bin/x/kit-hook-steam".into(),
+            args: vec![],
+            protocol: 1,
+            builds: vec!["windows".into(), "linux".into()],
+            builds_setting: "platforms.targets".into(),
+            config_schema: Some(hook_dir.join("schemas/config.toml")),
+            manifest,
+        }));
+        let platform = crate::export::platform("steam").unwrap();
+        let mut ed = Editor::new();
+        ed.create_project(&root.path().join("project")).unwrap();
+        let mut st = HookPanel::default();
+        let ctx = egui::Context::default();
+        let long = "A very long readiness explanation that keeps going and going so it must wrap onto several lines instead of stretching the dialog sideways beyond its frame. ".repeat(3);
+        for tab in [Tab::Settings, Tab::Readiness, Tab::History] {
+            let mut width = 0.0;
+            for _ in 0..3 {
+                let mut out = ctx.run_ui(Default::default(), |ui| {
+                    st.tab = tab;
+                    if tab != Tab::Settings && st.history.is_empty() {
+                        st.history.push(JobRecord {
+                            id: "1".into(),
+                            hook: "steam".into(),
+                            stage: Stage::Validate,
+                            project: "P".into(),
+                            started_at: 1,
+                            finished_at: Some(2),
+                            status: JobStatus::Succeeded,
+                            message: long.clone(),
+                            details: long.clone(),
+                            platform_build: None,
+                            url: None,
+                            checks: vec![CheckRecord {
+                                id: "c".into(),
+                                section: "store".into(),
+                                label: "Content survey and disclosures with an unusually long label".into(),
+                                status: CheckStatus::RequiresPlatform,
+                                detail: long.clone(),
+                                fulfilment: Fulfilment::Manual,
+                                field: Some("store.about".into()),
+                                url: Some("https://partner.steamgames.com/doc".into()),
+                            }],
+                            artifacts: vec![],
+                            builds: BTreeMap::new(),
+                            settings_hash: String::new(),
+                            work_dir: root.path().into(),
+                            need: None,
+                        });
+                    }
+                    let r = ui.allocate_ui(egui::vec2(560.0, 4000.0), |ui| {
+                        ui.set_max_width(560.0);
+                        panel(ui, &mut ed, &mut st, &platform, external);
+                    });
+                    width = r.response.rect.width();
+                });
+                out.textures_delta.clear();
+            }
+            assert!(width <= 560.5, "{tab:?} tab is {width} wide");
+        }
         *TEST_ROOT.lock().unwrap() = None;
     }
 }
