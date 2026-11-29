@@ -503,11 +503,15 @@ pub fn draw_list<'a>(world: &World, view: &View, imported: impl Fn(&str) -> Opti
                         Vec4::new(0.0, 0.0, 0.0, water.opacity),
                         [0.0; 4],
                         [water.wave_height, water.wave_speed, water.shore_width, water.shore_strength],
+                        // rgb: shoreline color. a: ray-traced reflection flag, set
+                        // by the renderer only when it traced reflections this
+                        // frame; otherwise the shader would read an unwritten
+                        // radiance image (stale memory, e.g. a lost green channel).
                         srgb_to_linear(Vec4::from_array([
                             water.shore_color[0],
                             water.shore_color[1],
                             water.shore_color[2],
-                            1.0,
+                            0.0,
                         ]))
                         .to_array(),
                     ),
