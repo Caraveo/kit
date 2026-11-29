@@ -7,6 +7,9 @@
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
+pub mod protocol;
+pub mod schema;
+
 pub const SCHEMA: u32 = 1;
 
 /// The manifest file at the root of every Hook folder and package.
@@ -37,11 +40,24 @@ pub struct HookManifest {
     pub version: String,
     /// Kit compatibility as a semver requirement, e.g. `>=0.1.3, <0.2.0`.
     pub kit: String,
+    /// The Hook Manager Circuit version this Hook needs, e.g. `>=0.1.0`.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub hook_manager: String,
+    /// Catalog category, e.g. `game-platforms`.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub category: String,
     /// Host operating systems the Hook runs on (`linux`, `windows`, `macos`).
     pub platforms: Vec<String>,
+    /// Host processor architectures (`x86_64`, `aarch64`); empty means any.
+    pub architectures: Vec<String>,
     pub dependencies: Vec<Dependency>,
+    /// Tools the developer may supply (e.g. the Steamworks SDK); never bundled.
+    pub optional_dependencies: Vec<Dependency>,
     pub permissions: Vec<Permission>,
     pub capabilities: Capabilities,
+    /// The project settings form, a [`schema::ConfigSchema`] file inside the Hook.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub config_schema: Option<String>,
     /// The exporter program, for Hooks that build or upload games.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub export: Option<ExportCommand>,
@@ -50,7 +66,13 @@ pub struct HookManifest {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Dependency {
     pub id: String,
+    #[serde(default)]
     pub version: String,
+    /// Shown to the developer: what it is and where to get it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
 }
 
 /// A permission, written either as a plain id (`"network.client"`) or as a
@@ -167,12 +189,47 @@ pub struct EditorContributions {
     pub asset_templates: Vec<String>,
 }
 
-/// `[export]`: a program inside the Hook's folder and its arguments.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// `[export]`: a program inside the Hook's folder.
+///
+/// With `protocol = 0` (the default) Kit runs `command` once with `args`
+/// filled in (`{project}`, `{out}`, `{title}`, `{build_id}`, `{kit_dir}`).
+/// With `protocol = 1` Kit drives the program in stages
+/// (`<command> <stage> --request <file>`) and reads [`protocol::Event`]s.
+///
+/// `command` may contain `{target}` (e.g. `bin/{target}/kit-hook-steam`),
+/// replaced with the host target such as `linux-x86_64`; `.exe` is added on
+/// Windows.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ExportCommand {
     pub command: String,
-    #[serde(default)]
     pub args: Vec<String>,
+    pub protocol: u32,
+    /// Kit desktop builds the Hook packages (`windows`, `linux`, `mac`).
+    pub builds: Vec<String>,
+    /// The settings key (`section.field`) listing which of `builds` to make.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub builds_setting: String,
+}
+
+impl ExportCommand {
+    /// The program's path inside the Hook folder for this host.
+    pub fn program_for(&self, target: &str) -> String {
+        let p = self.command.replace("{target}", target);
+        if target.starts_with("windows") && !p.ends_with(".exe") { format!("{p}.exe") } else { p }
+    }
+}
+
+/// This machine's target name, e.g. `linux-x86_64`, `macos-aarch64`.
+pub fn host_target() -> String {
+    let os = if cfg!(windows) {
+        "windows"
+    } else if cfg!(target_os = "macos") {
+        "macos"
+    } else {
+        "linux"
+    };
+    format!("{os}-{}", std::env::consts::ARCH)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -259,6 +316,15 @@ pub trait Hook {
     }
 }
 
+/// A plain relative path (`/` separators, no `.`/`..`, not absolute).
+fn inside_hook(path: &str) -> bool {
+    !path.is_empty()
+        && !path.starts_with('/')
+        && !path.contains('\\')
+        && !path.contains(':')
+        && path.split('/').all(|seg| !seg.is_empty() && seg != "." && seg != "..")
+}
+
 fn simple_id(id: &str) -> bool {
     !id.is_empty() && id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
 }
@@ -292,14 +358,19 @@ impl HookManifest {
             return Err(HookError::Message(format!("unknown Hook access `{}`", self.access)));
         }
         if let Some(export) = &self.export {
-            let command = std::path::Path::new(&export.command);
-            if export.command.is_empty()
-                || export.command.contains("..")
-                || export.command.contains('\\')
-                || command.is_absolute()
-                || command.components().count() != 1
-            {
+            if !inside_hook(&export.command) {
                 return Err(HookError::Message("a Hook's export command must be a program inside its folder".into()));
+            }
+            if export.protocol > protocol::PROTOCOL {
+                return Err(HookError::Message(format!("Hook protocol {} needs a newer Kit", export.protocol)));
+            }
+            if let Some(b) = export.builds.iter().find(|b| !matches!(b.as_str(), "windows" | "linux" | "mac")) {
+                return Err(HookError::Message(format!("unknown Kit build `{b}`")));
+            }
+        }
+        if let Some(path) = &self.config_schema {
+            if !inside_hook(path) {
+                return Err(HookError::Message("config_schema must be a file inside the Hook".into()));
             }
         }
         Ok(())
@@ -319,6 +390,9 @@ impl HookManifest {
         }
         if let Some(p) = self.platforms.iter().find(|p| !matches!(p.as_str(), "linux" | "windows" | "macos")) {
             return Err(HookError::Message(format!("unknown Hook platform `{p}`")));
+        }
+        if let Some(a) = self.architectures.iter().find(|a| !matches!(a.as_str(), "x86_64" | "aarch64")) {
+            return Err(HookError::Message(format!("unknown Hook architecture `{a}`")));
         }
         if let Some(p) = self.permissions.iter().find(|p| !PERMISSIONS.contains(&p.id())) {
             return Err(HookError::Message(format!("unknown Hook permission `{}`", p.id())));
@@ -373,12 +447,13 @@ mod tests {
     #[test]
     fn exporters_stay_inside_the_hook_and_declare_process_spawn() {
         let export = |command: &str| HookManifest {
-            export: Some(ExportCommand { command: command.into(), args: vec![] }),
+            export: Some(ExportCommand { command: command.into(), ..Default::default() }),
             permissions: vec![Permission::Id("process.spawn".into())],
             ..package()
         };
         export("export").validate_package().unwrap();
-        for bad in ["../bin/sh", "/bin/sh", "bin/sh", ""] {
+        export("bin/{target}/kit-hook-steam").validate_package().unwrap();
+        for bad in ["../bin/sh", "/bin/sh", "bin/../../sh", "C:/x", ""] {
             assert!(export(bad).validate().is_err(), "{bad}");
         }
         let mut no_permission = export("export");
