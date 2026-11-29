@@ -1030,14 +1030,15 @@ impl Renderer {
                 transforms.push(instance_transform(transform));
             }
         }
-        if geometries.is_empty()
-            || acceleration
-                .build_blases(gfx, &geometries)
-                .and_then(|_| acceleration.build_tlas(gfx, &transforms))
-                .is_err()
+        if geometries.is_empty() {
+            acceleration.destroy(gfx);
+            return;
+        }
+        if let Err(error) =
+            acceleration.build_blases(gfx, &geometries).and_then(|_| acceleration.build_tlas(gfx, &transforms))
         {
             acceleration.destroy(gfx);
-            log::warn!("ray scene disabled: acceleration structures could not be built");
+            log::warn!("ray scene disabled: acceleration structures could not be built: {error:#}");
             return;
         }
         self.ray_acceleration = Some(acceleration);
