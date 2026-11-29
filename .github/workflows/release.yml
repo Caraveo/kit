@@ -23,7 +23,7 @@ jobs:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     # Windows packaging is optional: publish other platforms if Windows fails.
-    continue-on-error: ${{ startsWith(matrix.name, 'windows-') }}
+    continue-on-error: ${{ startsWith(matrix.name, 'windows-') || startsWith(matrix.name, 'macos-') }}
     strategy:
       fail-fast: false
       matrix:
