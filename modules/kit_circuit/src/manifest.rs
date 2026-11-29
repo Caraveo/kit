@@ -56,13 +56,41 @@ pub struct Manifest {
     pub presets: Vec<Preset>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Preset {
     pub id: String,
     pub name: String,
     #[serde(default)]
     pub values: BTreeMap<String, serde_json::Value>,
+}
+
+impl PartialEq for Preset {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
+            && self.name == other.name
+            && self.values.len() == other.values.len()
+            && self
+                .values
+                .iter()
+                .all(|(key, value)| other.values.get(key).is_some_and(|other| json_values_equal(value, other)))
+    }
+}
+
+fn json_values_equal(a: &serde_json::Value, b: &serde_json::Value) -> bool {
+    match (a, b) {
+        (serde_json::Value::Number(a), serde_json::Value::Number(b)) => {
+            a.as_f64().zip(b.as_f64()).is_some_and(|(a, b)| a == b)
+        }
+        (serde_json::Value::Array(a), serde_json::Value::Array(b)) => {
+            a.len() == b.len() && a.iter().zip(b).all(|(a, b)| json_values_equal(a, b))
+        }
+        (serde_json::Value::Object(a), serde_json::Value::Object(b)) => {
+            a.len() == b.len()
+                && a.iter().all(|(key, value)| b.get(key).is_some_and(|other| json_values_equal(value, other)))
+        }
+        _ => a == b,
+    }
 }
 
 /// A component a Circuit offers in the editor.
@@ -529,6 +557,15 @@ runtime = ["scripts/Multiplayer.x"]
     #[test]
     fn number_defaults_match_across_toml_and_json() {
         let text = format!("{SAMPLE}\n[config.duration]\ntype = \"number\"\ndefault = 3.0\n");
+        let manifest = Manifest::parse(&text).unwrap();
+        let published: Manifest = serde_json::from_str(&serde_json::to_string(&manifest).unwrap()).unwrap();
+        assert_eq!(manifest, published);
+    }
+
+    #[test]
+    fn preset_numbers_match_across_toml_and_json() {
+        let text =
+            format!("{SAMPLE}\n[[presets]]\nid = \"default\"\nname = \"Default\"\nvalues = {{ intensity = 1.0 }}\n");
         let manifest = Manifest::parse(&text).unwrap();
         let published: Manifest = serde_json::from_str(&serde_json::to_string(&manifest).unwrap()).unwrap();
         assert_eq!(manifest, published);
