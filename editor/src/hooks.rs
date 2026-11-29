@@ -38,6 +38,24 @@ pub struct External {
     pub args: Vec<String>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Capabilities {
+    pub export_targets: &'static [&'static str],
+    pub export_formats: &'static [&'static str],
+    pub runtime_services: &'static [&'static str],
+    pub publishing_actions: &'static [PublishingAction],
+    pub rex_authentication: bool,
+    pub platform_identity: bool,
+    pub publishing_authentication: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PublishingAction {
+    pub id: &'static str,
+    pub mode: &'static str,
+    pub description: &'static str,
+}
+
 /// One export platform (from a hook manifest). `Copy`, with `'static` text:
 /// hooks are loaded once per editor run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -52,6 +70,11 @@ pub struct Platform {
     pub request_url: Option<&'static str>,
     pub request_label: Option<&'static str>,
     pub requirements: &'static [&'static str],
+    pub version: Option<&'static str>,
+    pub kit: Option<&'static str>,
+    pub supported_platforms: &'static [&'static str],
+    pub permissions: &'static [&'static str],
+    pub capabilities: Capabilities,
     /// Set by an installed (licensed) hook.
     pub export: Option<&'static External>,
 }
@@ -70,7 +93,70 @@ struct Manifest {
     request_label: Option<String>,
     #[serde(default)]
     requirements: Vec<String>,
+    version: Option<String>,
+    kit: Option<String>,
+    #[serde(default)]
+    platforms: Vec<String>,
+    #[serde(default)]
+    permissions: Vec<String>,
+    #[serde(default)]
+    capabilities: CapabilitiesSection,
     export: Option<ExportSection>,
+}
+
+#[derive(Default, Deserialize)]
+struct CapabilitiesSection {
+    #[serde(default)]
+    export: ExportCapabilities,
+    #[serde(default)]
+    authentication: AuthenticationCapabilities,
+    #[serde(default)]
+    runtime: RuntimeCapabilities,
+    #[serde(default)]
+    publishing: PublishingCapabilities,
+}
+
+#[derive(Default, Deserialize)]
+struct ExportCapabilities {
+    #[serde(default)]
+    targets: Vec<String>,
+    #[serde(default)]
+    formats: Vec<String>,
+}
+
+#[derive(Default, Deserialize)]
+struct AuthenticationCapabilities {
+    #[serde(default)]
+    rex: bool,
+    #[serde(default)]
+    platform_identity: bool,
+    #[serde(default)]
+    publishing: bool,
+}
+
+#[derive(Default, Deserialize)]
+struct RuntimeCapabilities {
+    #[serde(default)]
+    services: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct PublishingCapabilities {
+    #[serde(default)]
+    actions: Vec<PublishingActionManifest>,
+}
+
+impl Default for PublishingCapabilities {
+    fn default() -> Self {
+        Self { actions: Vec::new() }
+    }
+}
+
+#[derive(Deserialize)]
+struct PublishingActionManifest {
+    id: String,
+    mode: String,
+    description: String,
 }
 
 #[derive(Deserialize)]
@@ -130,6 +216,15 @@ pub fn parse(text: &str, dir: Option<&Path>) -> Result<Platform> {
         _ => None,
     };
     let requirements: Vec<&'static str> = m.requirements.into_iter().map(leak).collect();
+    let supported_platforms: Vec<&'static str> = m.platforms.into_iter().map(leak).collect();
+    let permissions: Vec<&'static str> = m.permissions.into_iter().map(leak).collect();
+    let publishing_actions: Vec<PublishingAction> = m
+        .capabilities
+        .publishing
+        .actions
+        .into_iter()
+        .map(|a| PublishingAction { id: leak(a.id), mode: leak(a.mode), description: leak(a.description) })
+        .collect();
     Ok(Platform {
         id: leak(m.id),
         name: leak(m.name),
@@ -140,6 +235,25 @@ pub fn parse(text: &str, dir: Option<&Path>) -> Result<Platform> {
         request_url: m.request_url.map(leak),
         request_label: m.request_label.map(leak),
         requirements: Box::leak(requirements.into_boxed_slice()),
+        version: m.version.map(leak),
+        kit: m.kit.map(leak),
+        supported_platforms: Box::leak(supported_platforms.into_boxed_slice()),
+        permissions: Box::leak(permissions.into_boxed_slice()),
+        capabilities: Capabilities {
+            export_targets: Box::leak(
+                m.capabilities.export.targets.into_iter().map(leak).collect::<Vec<_>>().into_boxed_slice(),
+            ),
+            export_formats: Box::leak(
+                m.capabilities.export.formats.into_iter().map(leak).collect::<Vec<_>>().into_boxed_slice(),
+            ),
+            runtime_services: Box::leak(
+                m.capabilities.runtime.services.into_iter().map(leak).collect::<Vec<_>>().into_boxed_slice(),
+            ),
+            publishing_actions: Box::leak(publishing_actions.into_boxed_slice()),
+            rex_authentication: m.capabilities.authentication.rex,
+            platform_identity: m.capabilities.authentication.platform_identity,
+            publishing_authentication: m.capabilities.authentication.publishing,
+        },
         export,
     })
 }
@@ -154,8 +268,12 @@ pub fn load(dirs: &[PathBuf]) -> Vec<Platform> {
     let mut hooks: Vec<Platform> = BUILTIN.iter().map(|t| parse(t, None).expect("built-in hook.toml")).collect();
     for dir in dirs {
         let Ok(entries) = std::fs::read_dir(dir) else { continue };
-        let mut found: Vec<PathBuf> =
-            entries.flatten().map(|e| e.path()).filter(|p| p.join("hook.toml").is_file()).collect();
+        let mut found: Vec<PathBuf> = entries
+            .flatten()
+            .filter(|e| e.file_type().map(|t| t.is_dir()).unwrap_or(false))
+            .map(|e| e.path())
+            .filter(|p| p.join("hook.toml").is_file())
+            .collect();
         found.sort();
         for hook_dir in found {
             let parsed = std::fs::read_to_string(hook_dir.join("hook.toml"))
@@ -222,6 +340,23 @@ mod tests {
         assert_eq!(export.dir, dir.join("switch"));
         assert_eq!(export.command, "export.sh");
         assert_eq!(hooks.len(), 11, "the broken hook is skipped, not added");
-        assert!(parse("id = \"x\"\nname = \"x\"\ngroup = \"desktop\"\naccess = \"open\"\n[export]\ncommand = \"../../bin/sh\"\n", Some(&dir)).is_err());
+        assert!(parse(
+            "id = \"x\"\nname = \"x\"\ngroup = \"desktop\"\naccess = \"open\"\n[export]\ncommand = \"../../bin/sh\"\n",
+            Some(&dir)
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn steam_declares_capabilities_without_an_exporter() {
+        let steam = parse(include_str!("../../hooks/steam/hook.toml"), None).unwrap();
+        assert_eq!(steam.version, Some("0.1.0"));
+        assert_eq!(steam.kit, Some(">=0.1.3, <0.2.0"));
+        assert_eq!(steam.capabilities.export_targets, ["steam"]);
+        assert!(steam.capabilities.rex_authentication);
+        assert!(steam.capabilities.platform_identity);
+        assert!(steam.capabilities.publishing_authentication);
+        assert!(steam.capabilities.publishing_actions.iter().any(|a| a.id == "upload-build"));
+        assert!(steam.export.is_none(), "Steam must not claim an exporter without Steamworks tooling");
     }
 }

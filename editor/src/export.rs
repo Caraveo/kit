@@ -6,7 +6,7 @@
 //! editor, which is checked through the build ID stamped into both binaries
 //! (`kit::BUILD_MARKER`); reading it from the file works for any platform.
 
-use anyhow::{Context, Result, bail};
+use anyhow::{bail, Context, Result};
 use std::path::{Path, PathBuf};
 
 pub use crate::hooks::{Access, Group, Platform};
@@ -61,7 +61,11 @@ impl Availability {
 }
 
 fn exe_name(os: &str, stem: &str) -> String {
-    if os == "windows" { format!("{stem}.exe") } else { stem.to_owned() }
+    if os == "windows" {
+        format!("{stem}.exe")
+    } else {
+        stem.to_owned()
+    }
 }
 
 /// Does this binary carry this editor's build ID?
@@ -330,7 +334,11 @@ impl ExportJob {
         let s: String =
             self.title.chars().map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect();
         let s = s.trim_matches('_');
-        if s.is_empty() { "Game".into() } else { s.to_owned() }
+        if s.is_empty() {
+            "Game".into()
+        } else {
+            s.to_owned()
+        }
     }
 
     pub fn run(&self) -> Result<PathBuf> {
@@ -460,15 +468,29 @@ impl ExportJob {
     /// Export through an installed hook's program.
     fn run_hook(&self, hook: &crate::hooks::External) -> Result<PathBuf> {
         let out = self.dest.join(self.safe_name());
-        std::fs::create_dir_all(&out)?;
+        let staging = self.dest.join(format!(".{}.kit-hook-partial", self.safe_name()));
+        if staging.exists() {
+            std::fs::remove_dir_all(&staging)?;
+        }
+        std::fs::create_dir_all(&staging)?;
+        let hook_dir = std::fs::symlink_metadata(&hook.dir)
+            .with_context(|| format!("reading the {} hook directory", self.platform.name))?;
+        anyhow::ensure!(hook_dir.is_dir() && !hook_dir.file_type().is_symlink(), "the Hook directory is not trusted");
         let fill = |arg: &str| {
             arg.replace("{project}", &self.root.to_string_lossy())
-                .replace("{out}", &out.to_string_lossy())
+                .replace("{out}", &staging.to_string_lossy())
                 .replace("{title}", &self.title)
                 .replace("{build_id}", kit::BUILD_ID)
                 .replace("{kit_dir}", &self.bin_dir.to_string_lossy())
         };
         let program = hook.dir.join(&hook.command);
+        let metadata = std::fs::symlink_metadata(&program)
+            .with_context(|| format!("reading the {} Hook executable", self.platform.name))?;
+        anyhow::ensure!(
+            metadata.is_file() && !metadata.file_type().is_symlink(),
+            "the {} Hook executable is not a regular file",
+            self.platform.name
+        );
         let output = std::process::Command::new(&program)
             .args(hook.args.iter().map(|a| fill(a)))
             .current_dir(&hook.dir)
@@ -479,7 +501,25 @@ impl ExportJob {
         if !output.status.success() {
             let why =
                 last(&output.stderr).or_else(|| last(&output.stdout)).unwrap_or_else(|| output.status.to_string());
+            let _ = std::fs::remove_dir_all(&staging);
             bail!("The {} hook failed: {why}", self.platform.name);
+        }
+        anyhow::ensure!(staging.is_dir(), "the {} Hook completed without creating its output", self.platform.name);
+        let old = self.dest.join(format!(".{}.kit-hook-old", self.safe_name()));
+        if old.exists() {
+            std::fs::remove_dir_all(&old)?;
+        }
+        if out.exists() {
+            std::fs::rename(&out, &old).with_context(|| format!("replacing {}", out.display()))?;
+        }
+        if let Err(e) = std::fs::rename(&staging, &out) {
+            if old.exists() {
+                let _ = std::fs::rename(&old, &out);
+            }
+            return Err(e).with_context(|| format!("writing {}", out.display()));
+        }
+        if old.exists() {
+            let _ = std::fs::remove_dir_all(&old);
         }
         if let Some(line) = last(&output.stdout) {
             log::info!("{} hook: {line}", self.platform.name);

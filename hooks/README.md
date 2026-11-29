@@ -2,6 +2,12 @@
 
 **Hooks** are Kit's export platform modules: one folder per platform. Each folder's `hook.toml` tells the editor's **Export** wizard what the platform is, whether Kit can build it, and how.
 
+Platform Hooks are distinct from Circuits and engine Modules. The generic
+`kit.hook-manager` Circuit discovers and manages them through the existing
+Circuit API. Hook packages declare their lifecycle, permissions, export
+targets, runtime services and publishing capabilities; they must not receive
+the developer's REX token or publishing secrets.
+
 ```
 hooks/
 ├─ linux/    windows/    mac/      ← desktop: Kit exports these itself
@@ -39,6 +45,36 @@ args = ["--project", "{project}", "--out", "{out}", "--title", "{title}", "--bui
 ```
 
 The editor ships with the manifests in this folder built in.
+
+### Capability metadata
+
+An installed Hook may add a declarative `capabilities` section:
+
+```toml
+schema = 1
+version = "0.1.0"
+kit = ">=0.1.3, <0.2.0"
+platforms = ["linux", "windows", "macos"]
+permissions = ["project.read", "network.client"]
+
+[capabilities.authentication]
+rex = true
+platform_identity = true
+publishing = true
+
+[capabilities.export]
+targets = ["steam"]
+formats = ["steampipe"]
+
+[[capabilities.publishing.actions]]
+id = "upload-build"
+mode = "official-command"
+description = "Upload through the developer-provided platform tooling."
+```
+
+Publishing actions are classified as `official-api`, `official-command`,
+`local-preparation`, `guided-action` or `unsupported`. A guided action is never
+reported as a completed remote operation.
 
 ## Installed hooks
 

@@ -8,6 +8,7 @@ use anyhow::Result;
 use serde::Deserialize;
 
 use crate::package::{PublisherKey, ReleaseManifest};
+use kit_hook_sdk::HookManifest;
 
 /// The Circuit API (`KIT_CIRCUIT_API` overrides it, e.g. for `wrangler dev`).
 pub const DEFAULT_API: &str = "https://circuit.kitgameengine.win/api/v1";
@@ -132,6 +133,66 @@ pub struct Query {
     pub page: u32,
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct HookQuery {
+    pub search: String,
+    pub platform: Option<String>,
+    pub page: u32,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct Hook {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub publisher: Publisher,
+    #[serde(default)]
+    pub official: bool,
+    #[serde(default)]
+    pub platforms: Vec<String>,
+    #[serde(default)]
+    pub latest: Option<HookReleaseSummary>,
+    #[serde(default)]
+    pub release_count: u32,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct HookReleaseSummary {
+    pub version: String,
+    pub kit: String,
+    pub platforms: Vec<String>,
+    pub published_at: i64,
+    #[serde(default)]
+    pub yanked: bool,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct HookRelease {
+    #[serde(flatten)]
+    pub summary: HookReleaseSummary,
+    pub manifest: HookManifest,
+    pub package: HookPackage,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct HookPackage {
+    pub file: String,
+    pub sha256: String,
+    pub size: u64,
+    #[serde(default)]
+    pub signature: Option<String>,
+    #[serde(default)]
+    pub key_id: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct HookPage {
+    pub hooks: Vec<Hook>,
+    pub total: u32,
+    pub page: u32,
+    pub per_page: u32,
+}
+
 impl Client {
     pub fn new(base: impl Into<String>, token: Option<String>) -> Self {
         let agent: ureq::Agent = ureq::Agent::config_builder()
@@ -207,6 +268,42 @@ impl Client {
 
     pub fn download_url(&self, id: &str, version: &str) -> String {
         format!("{}/circuits/{}/releases/{}/download", self.base, encode(id), encode(version))
+    }
+
+    /// List platform Hooks through the same authenticated Circuit API.
+    pub fn list_hooks(&self, q: &HookQuery) -> Result<HookPage, ApiError> {
+        let mut path = format!("/hooks?page={}&per_page=50", q.page.max(1));
+        if !q.search.trim().is_empty() {
+            path.push_str(&format!("&q={}", encode(q.search.trim())));
+        }
+        if let Some(platform) = &q.platform {
+            path.push_str(&format!("&platform={}", encode(platform)));
+        }
+        self.get_json(&path)
+    }
+
+    pub fn hook(&self, id: &str) -> Result<Hook, ApiError> {
+        #[derive(Deserialize)]
+        struct R {
+            hook: Hook,
+        }
+        Ok(self.get_json::<R>(&format!("/hooks/{}", encode(id)))?.hook)
+    }
+
+    pub fn hook_releases(&self, id: &str) -> Result<Vec<HookRelease>, ApiError> {
+        #[derive(Deserialize)]
+        struct R {
+            releases: Vec<HookRelease>,
+        }
+        Ok(self.get_json::<R>(&format!("/hooks/{}/versions", encode(id)))?.releases)
+    }
+
+    pub fn hook_manifest(&self, platform: &str) -> Result<HookManifest, ApiError> {
+        self.get_json(&format!("/hooks/{}/manifest", encode(platform)))
+    }
+
+    pub fn hook_download_url(&self, id: &str, version: &str) -> String {
+        format!("{}/hooks/{}/versions/{}/download", self.base, encode(id), encode(version))
     }
 
     /// Download a package, reporting `(bytes so far, total)`. The caller

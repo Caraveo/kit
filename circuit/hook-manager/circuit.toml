@@ -1,0 +1,24 @@
+schema = 1
+
+[circuit]
+id = "kit.hook-manager"
+name = "Hook Manager"
+publisher = "kit"
+description = "Discover, install and manage platform Hooks without coupling them to the Kit engine."
+tags = ["Official"]
+version = "0.1.0"
+channel = "alpha"
+license = "MIT"
+kit = ">=0.1.3, <0.2.0"
+platforms = ["linux", "macos", "windows"]
+architectures = ["any"]
+permissions = ["project.read", "project.write", "editor.ui", "network.client"]
+documentation = "https://kitgameengine.win/docs/hooks"
+repository = "https://github.com/Caraveo/kit"
+release_notes = "NOTES.md"
+
+[config.registry_url]
+type = "url"
+label = "Hook registry"
+default = "https://circuit.kitgameengine.win/api/v1"
+description = "Authenticated Circuit API endpoint used for Hook discovery and package downloads."

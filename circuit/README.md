@@ -16,6 +16,24 @@ Kit editor ── Project → Circuit Manager ──► Circuit API (circuit.kit
 REX account (login.kitgameengine.win/account) ── Circuits → hosted services (e.g. Multiplayer)
 ```
 
+`kit.hook-manager` is the generic Circuit for platform Hooks. Hook discovery
+uses the same authenticated Circuit API and package trust model, but Hooks are
+kept as a distinct package type and are not loaded as engine Modules.
+
+Hook registry routes:
+
+```
+GET /hooks
+GET /hooks/{platform}
+GET /hooks/{platform}/versions
+GET /hooks/{platform}/manifest
+GET /hooks/{platform}/versions/{version}/download
+```
+
+The editor client sends the existing REX bearer token to the registry for
+discovery and authorization. Hook credentials remain outside ordinary Circuit
+metadata and are never placed in exported games.
+
 Circuit Manager only manages extensions. Hosted services (servers, usage,
 keys) live on the account website or in a Circuit's own editor interfaces.
 
