@@ -2757,6 +2757,7 @@ dependencies = [
  "kit_scene",
  "kit_script",
  "kit_sky",
+ "kit_voxel",
  "kit_xui",
  "log",
  "raw-window-handle",
@@ -3127,6 +3128,21 @@ dependencies = [
  "serde",
  "serde_json",
  "toml 0.9.12+spec-1.1.0",
+]
+
+[[package]]
+name = "kit_voxel"
+version = "0.1.3"
+dependencies = [
+ "glam 0.34.3",
+ "kit_core",
+ "kit_ecs",
+ "kit_gamesys",
+ "kit_input",
+ "kit_render",
+ "kit_scene",
+ "log",
+ "serde_json",
 ]
 
 [[package]]

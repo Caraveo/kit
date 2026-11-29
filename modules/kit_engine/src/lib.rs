@@ -15,6 +15,7 @@ mod water;
 pub mod winit_input;
 pub use grass::reset as reset_grass;
 pub use water::reset as reset_water;
+pub use kit_voxel::reset as reset_voxel;
 
 use anyhow::{Context, Result};
 use kit_core::{App, Stage};
@@ -94,6 +95,8 @@ pub fn add_default_modules(app: &mut App, project_root: std::path::PathBuf, conf
         // After scripts and physics, so emitters follow this frame's moves.
         .add_module(kit_particles::ParticlesModule)
         .add_module(kit_fog::FogModule)
+        // Block worlds: dormant unless a scene has a `voxel_world` component.
+        .add_module(kit_voxel::VoxelModule)
         // Circuits with engine-side runtimes are registered only when enabled.
         .add_module(kit_multiplayer::MultiplayerModule)
         .add_module(kit_cinematics::CinematicsModule);

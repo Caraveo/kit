@@ -1,0 +1,248 @@
+{
+  "version": 1,
+  "entities": [
+    {
+      "id": 0,
+      "name": "Asteroid field",
+      "transform": {
+        "translation": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "voxel_world": {
+        "seed": 1337,
+        "view_distance": 9,
+        "haven_radius": 56,
+        "asteroids": 64,
+        "field_radius": 240,
+        "stars": 700,
+        "backdrop": true
+      }
+    },
+    {
+      "id": 1,
+      "name": "Sun",
+      "transform": {
+        "translation": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          -0.42466137706350415,
+          0.3908225772839351,
+          0.2103238109528128,
+          0.7891034928714715
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "light": {
+        "kind": "directional",
+        "range": 10.0,
+        "cone_angle": 45.0,
+        "cast_shadows": false,
+        "cast_rays": false,
+        "cast_volumetric_shadows": false,
+        "shadow_bias": 0.05,
+        "shadow_strength": 1.0,
+        "volumetric_shadow_strength": 1.0,
+        "color": [
+          1.0,
+          0.94,
+          0.86
+        ],
+        "intensity": 0.85,
+        "shadow": {
+          "technique": "disabled",
+          "intensity": 0.55,
+          "max_distance": 0.0,
+          "extrusion_distance": 0.0,
+          "quality": "high",
+          "dynamic_updates": true,
+          "static_caching": true,
+          "caster_layers": 65535,
+          "receiver_layers": 65535,
+          "volume_bias": 0.01,
+          "debug": "off",
+          "soft": {
+            "enabled": false,
+            "light_size": 0.25,
+            "samples": 4
+          }
+        }
+      }
+    },
+    {
+      "id": 2,
+      "name": "Cobalt rim light",
+      "transform": {
+        "translation": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          -0.04202992074644963,
+          0.9359903990730652,
+          -0.11981810199030538,
+          -0.32832770373596554
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "light": {
+        "kind": "directional",
+        "range": 10.0,
+        "cone_angle": 45.0,
+        "cast_shadows": false,
+        "cast_rays": false,
+        "cast_volumetric_shadows": false,
+        "shadow_bias": 0.02,
+        "shadow_strength": 1.0,
+        "volumetric_shadow_strength": 1.0,
+        "color": [
+          0.45,
+          0.55,
+          1.0
+        ],
+        "intensity": 0.18,
+        "shadow": {
+          "technique": "disabled",
+          "intensity": 0.85,
+          "max_distance": 0.0,
+          "extrusion_distance": 0.0,
+          "quality": "high",
+          "dynamic_updates": true,
+          "static_caching": true,
+          "caster_layers": 65535,
+          "receiver_layers": 65535,
+          "volume_bias": 0.01,
+          "debug": "off",
+          "soft": {
+            "enabled": false,
+            "light_size": 0.25,
+            "samples": 4
+          }
+        }
+      }
+    },
+    {
+      "id": 3,
+      "name": "Deep space grading",
+      "transform": {
+        "translation": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "post_volume": {
+        "shape": "Global",
+        "affect": "Camera",
+        "priority": 0,
+        "blend_distance": 2.0,
+        "weight": 1.0,
+        "effects": {
+          "color": {
+            "mode": "On",
+            "saturation": 1.12,
+            "contrast": 1.1,
+            "temperature": -0.04
+          },
+          "exposure": {
+            "mode": "On",
+            "ev": -0.6,
+            "tonemap": "Filmic"
+          },
+          "glow": {
+            "mode": "On",
+            "threshold": 0.9,
+            "intensity": 1.1,
+            "radius": 0.8
+          },
+          "image": {
+            "mode": "On",
+            "fxaa": true,
+            "sharpen": 0.15
+          }
+        }
+      }
+    },
+    {
+      "id": 4,
+      "name": "Explorer camera",
+      "transform": {
+        "translation": [
+          0.5,
+          6.62,
+          3.5
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "camera": {
+        "projection": {
+          "kind": "Perspective",
+          "fov_y": 70.0,
+          "near": 0.03,
+          "far": 4000.0
+        },
+        "clear_color": [
+          0.004,
+          0.004,
+          0.012,
+          1.0
+        ],
+        "active": true
+      },
+      "voxel_player": {
+        "sensitivity": 0.0022,
+        "reach": 6.0,
+        "walk_speed": 4.8,
+        "gravity": 13.0,
+        "jump_speed": 7.2,
+        "jetpack": true
+      }
+    }
+  ]
+}

@@ -30,6 +30,7 @@ kit_cinematics = { path = "../../circuit/cinematics/runtime" }
 kit_sky = { path = "../../circuit/sky/runtime" }
 kit_particles.workspace = true
 kit_fog.workspace = true
+kit_voxel.workspace = true
 winit.workspace = true
 raw-window-handle.workspace = true
 glam.workspace = true

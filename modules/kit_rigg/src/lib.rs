@@ -412,8 +412,11 @@ pub fn deform_rigs(world: &mut World) {
         .map(|s| s.iter().filter_map(|(e, r)| Some((e, r.clone(), world.get_cloned::<Model>(e)?))).collect())
         .unwrap_or_default();
     let mut deformed = world.remove_resource::<Deformed>().unwrap_or_default();
-    // Rigs that went away (or were turned off): back to the plain mesh.
-    deformed.meshes.retain(|e, _| rigs.iter().any(|(r, settings, _)| r == e && settings.enabled));
+    // Rigs that went away (or were turned off): back to the plain mesh. Only
+    // drop meshes this module made (other modules share `Deformed`).
+    deformed.meshes.retain(|e, _| {
+        !rt.bindings.contains_key(e) || rigs.iter().any(|(r, settings, _)| r == e && settings.enabled)
+    });
     rt.bindings.retain(|e, _| rigs.iter().any(|(r, settings, _)| r == e && settings.enabled));
 
     for (rig, settings, model) in rigs {

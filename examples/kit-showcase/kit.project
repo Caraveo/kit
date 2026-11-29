@@ -1,0 +1,10 @@
+[project]
+title = "KIT Engine Showcase"
+version = "0.1.0"
+main_scene = "main.kscene"
+
+[display]
+width = 1920
+height = 1080
+vsync = true
+fullscreen = false

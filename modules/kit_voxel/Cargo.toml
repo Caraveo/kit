@@ -1,0 +1,17 @@
+[package]
+name = "kit_voxel"
+description = "Kit module: block worlds — chunked voxel terrain, procedural asteroid fields, and a first-person build/mine controller."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+kit_ecs.workspace = true
+kit_core.workspace = true
+kit_scene.workspace = true
+kit_input.workspace = true
+kit_gamesys.workspace = true
+kit_render.workspace = true
+glam.workspace = true
+serde_json.workspace = true
+log.workspace = true

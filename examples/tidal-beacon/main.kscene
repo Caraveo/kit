@@ -16777,10 +16777,10 @@
           -25.0
         ],
         "rotation": [
-          -0.05886599,
-          0.88112813,
-          0.113959156,
-          0.45514974
+          -0.010452811,
+          0.8641583,
+          0.2064072,
+          0.45882156
         ],
         "scale": [
           1.0,
@@ -16803,7 +16803,28 @@
           0.8745098,
           0.81960785
         ],
-        "intensity": 0.15
+        "intensity": 0.15,
+        "shadow": {
+          "technique": "ray_traced",
+          "intensity": 1.0,
+          "max_distance": 0.0,
+          "extrusion_distance": 0.0,
+          "quality": "high",
+          "dynamic_updates": true,
+          "static_caching": true,
+          "caster_layers": 65535,
+          "receiver_layers": 65535,
+          "volume_bias": 0.01,
+          "debug": "off",
+          "soft": {
+            "enabled": false,
+            "light_size": 0.25,
+            "samples": 4
+          }
+        }
+      },
+      "diagram": {
+        "graph": "diagrams/entity.kdiagram"
       }
     },
     {
@@ -18217,7 +18238,25 @@
           0.7137255,
           0.6156863
         ],
-        "intensity": 4.0
+        "intensity": 4.0,
+        "shadow": {
+          "technique": "inherit",
+          "intensity": 1.0,
+          "max_distance": 0.0,
+          "extrusion_distance": 0.0,
+          "quality": "high",
+          "dynamic_updates": true,
+          "static_caching": true,
+          "caster_layers": 65535,
+          "receiver_layers": 65535,
+          "volume_bias": 0.01,
+          "debug": "off",
+          "soft": {
+            "enabled": false,
+            "light_size": 0.25,
+            "samples": 4
+          }
+        }
       },
       "script": {
         "path": "scripts/BeaconSweep.x"
