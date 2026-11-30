@@ -1,7 +1,9 @@
-# Package Kit for Windows as a portable ZIP and, with -Installer, a setup EXE.
+# Package Kit for Windows as a portable ZIP, with -Installer a setup EXE, and with -Msix
+# an unsigned MSIX for the Microsoft Store (see package-msix.ps1).
 param(
     [string]$Target = "",
     [switch]$Installer,
+    [switch]$Msix,
     [string]$InnoCompiler = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
 )
 $ErrorActionPreference = "Stop"
@@ -76,5 +78,8 @@ if ($Installer) {
     } finally {
         Remove-Item -LiteralPath $dependencies -Recurse -Force
     }
+}
+if ($Msix) {
+    & "$PSScriptRoot/package-msix.ps1" -Stage $stage -Version $version -Arch $arch -Output "dist/$name.msix"
 }
 Remove-Item -Recurse -Force $stage
