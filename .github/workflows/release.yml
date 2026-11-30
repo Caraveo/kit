@@ -14,6 +14,10 @@ on:
         description: Publish a GitHub release (off = build artifacts only)
         type: boolean
         default: true
+      windows_only:
+        description: Build only the Windows packages
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -31,13 +35,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { name: linux-x86_64,   os: ubuntu-22.04,     target: x86_64-unknown-linux-gnu }
-          - { name: linux-aarch64,  os: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu }
-          - { name: windows-x86_64, os: windows-latest,   target: x86_64-pc-windows-msvc }
-          - { name: windows-arm64,  os: windows-11-arm,   target: aarch64-pc-windows-msvc }
-          - { name: macos-arm64,    os: macos-latest,     target: aarch64-apple-darwin }
-          - { name: macos-x86_64,   os: macos-latest,     target: x86_64-apple-darwin }  # cross-built on Apple Silicon
+        # macos-x86_64 is cross-built on Apple Silicon. windows_only builds just the
+        # Windows packages (ZIP, setup EXE and MSIX).
+        include: ${{ fromJSON(inputs.windows_only && '[{"name":"windows-x86_64","os":"windows-latest","target":"x86_64-pc-windows-msvc"},{"name":"windows-arm64","os":"windows-11-arm","target":"aarch64-pc-windows-msvc"}]' || '[{"name":"linux-x86_64","os":"ubuntu-22.04","target":"x86_64-unknown-linux-gnu"},{"name":"linux-aarch64","os":"ubuntu-22.04-arm","target":"aarch64-unknown-linux-gnu"},{"name":"windows-x86_64","os":"windows-latest","target":"x86_64-pc-windows-msvc"},{"name":"windows-arm64","os":"windows-11-arm","target":"aarch64-pc-windows-msvc"},{"name":"macos-arm64","os":"macos-latest","target":"aarch64-apple-darwin"},{"name":"macos-x86_64","os":"macos-latest","target":"x86_64-apple-darwin"}]') }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
